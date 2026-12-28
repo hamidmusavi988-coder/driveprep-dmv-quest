@@ -1,0 +1,40 @@
+name: Bootstrap import and build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Import source and commit it
+        run: |
+          curl -L -o /tmp/source.zip "https://muse.ai/files/1335352209666320/1135847816168500/k4whm4ew51b5ioh95ryol6c0/driveprep-source.zip"
+          unzip -o /tmp/source.zip -d .
+          rm -f .github/workflows/bootstrap.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "Drive Prep DMV Quest v1.0.0 source" || echo "nothing to commit"
+          git push
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Build release APK
+        run: gradle assembleRelease --console=plain
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release-unsigned.apk DrivePrepDMVQuest-unsigned.apk
+          gh release create "apk-${{ github.run_number }}" DrivePrepDMVQuest-unsigned.apk --title "Drive Prep DMV Quest build ${{ github.run_number }}" --notes "Unsigned build; final APK is signed locally with the permanent Drive Prep key."
