@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.StrokeCap
@@ -105,6 +107,7 @@ class Store(context: Context) {
     val bookmarks: MutableSet<Int> = mutableSetOf()
     val examHistory: MutableList<Int> = mutableListOf()
     val testScores: MutableMap<Int, Int> = mutableMapOf()
+    val lessonScores: MutableMap<Int, Int> = mutableMapOf()
 
     init {
         prefs.getString("qStats", "")?.split(";")?.filter { it.isNotBlank() }?.forEach {
@@ -115,6 +118,9 @@ class Store(context: Context) {
         prefs.getString("examHistory", "")?.split(",")?.filter { it.isNotBlank() }?.forEach { examHistory.add(it.toInt()) }
         prefs.getString("testScores", "")?.split(";")?.filter { it.isNotBlank() }?.forEach {
             val p = it.split(":"); if (p.size == 2) testScores[p[0].toInt()] = p[1].toInt()
+        }
+        prefs.getString("lessonScores", "")?.split(";")?.filter { it.isNotBlank() }?.forEach {
+            val p = it.split(":"); if (p.size == 2) lessonScores[p[0].toInt()] = p[1].toInt()
         }
         val today = LocalDate.now().toString()
         if (todayDate != today) { todayDate = today; todayCount = 0 }
@@ -133,13 +139,14 @@ class Store(context: Context) {
             .putString("bookmarks", bookmarks.joinToString(","))
             .putString("examHistory", examHistory.joinToString(","))
             .putString("testScores", testScores.entries.joinToString(";") { "${it.key}:${it.value}" })
+            .putString("lessonScores", lessonScores.entries.joinToString(";") { "${it.key}:${it.value}" })
             .apply()
     }
 
     fun resetAll() {
         xp = 0; totalAnswered = 0; totalCorrect = 0; bestStreak = 0; dayStreak = 0
         lastPlayDate = ""; todayCount = 0; examsTaken = 0; examsPassed = 0; signBest = 0
-        qStats.clear(); mistakes.clear(); recovery.clear(); bookmarks.clear(); examHistory.clear(); testScores.clear()
+        qStats.clear(); mistakes.clear(); recovery.clear(); bookmarks.clear(); examHistory.clear(); testScores.clear(); lessonScores.clear()
         save()
     }
 
@@ -164,6 +171,7 @@ class Store(context: Context) {
     }
 
     fun unlockedTests(): Int = ((testScores.keys.maxOrNull() ?: 0) + 1).coerceIn(1, 37)
+    fun unlockedLessons(): Int = ((lessonScores.keys.maxOrNull() ?: 0) + 1).coerceIn(1, 20)
     fun accuracy(): Int = if (totalAnswered == 0) 0 else totalCorrect * 100 / totalAnswered
     fun level(): Int = xp / 500 + 1
     fun levelProgress(): Float = (xp % 500) / 500f
@@ -180,7 +188,7 @@ class Store(context: Context) {
 // ---------- Quiz model ----------
 enum class Mode { PRACTICE, EXAM }
 data class QuizItem(val q: Question, val options: List<String>, val correctIndex: Int)
-data class Session(val title: String, val mode: Mode, val items: List<QuizItem>, val kind: String, val testNumber: Int = 0)
+data class Session(val title: String, val mode: Mode, val items: List<QuizItem>, val kind: String, val testNumber: Int = 0, val lessonNumber: Int = 0)
 data class AnswerRecord(val item: QuizItem, val chosen: Int, val sure: Boolean)
 data class ResultData(val session: Session, val answers: List<AnswerRecord>, val xpEarned: Int, val bestStreak: Int, val seconds: Int)
 
@@ -279,13 +287,14 @@ fun App() {
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             TopBar(
-                                title = when (tab) { 0 -> "Tests"; 1 -> "Practice"; else -> "Progress" },
+                                title = when (tab) { 0 -> "Lessons"; 1 -> "Tests"; 2 -> "Practice"; else -> "Progress" },
                                 card = card, text = text
                             ) { scope.launch { drawerState.open() } }
                             Box(modifier = Modifier.weight(1f)) {
                                 when (tab) {
                                     0 -> HomeScreen(store, card, text, muted) { s -> session = s }
-                                    1 -> PracticeScreen(store, card, text, muted) { s -> session = s }
+                                    1 -> TestsGridScreen(store, card, text, muted) { s -> session = s }
+                                    2 -> PracticeScreen(store, card, text, muted) { s -> session = s }
                                     else -> StatsScreen(store, card, text, muted) { tick++ }
                                 }
                             }
@@ -303,7 +312,7 @@ fun App() {
 
 @Composable
 fun BottomBar(tab: Int, card: Color, text: Color, onTab: (Int) -> Unit) {
-    val items = listOf("home" to "Tests", "target" to "Practice", "chart" to "Progress")
+    val items = listOf("home" to "Lessons", "grid" to "Tests", "target" to "Practice", "chart" to "Progress")
     Column(modifier = Modifier.fillMaxWidth().background(card)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(
@@ -461,7 +470,7 @@ fun AppDrawer(
         DrawerRow("timer", "Timer Exam (36 questions)", text) {
             start(Session("Exam Simulator", Mode.EXAM, makeItems(QUESTIONS.shuffled().take(36)), "exam"))
         }
-        DrawerRow("chart", "Progress", text) { goTab(2) }
+        DrawerRow("chart", "Progress", text) { goTab(3) }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
@@ -472,7 +481,7 @@ fun AppDrawer(
             Text("Dark mode", color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Switch(checked = store.dark, onCheckedChange = { store.dark = it; store.save(); refresh() })
         }
-        DrawerRow("shield", "Privacy — everything stays on this phone", text) { goTab(2) }
+        DrawerRow("shield", "Privacy — everything stays on this phone", text) { goTab(3) }
         DrawerRow("ban", "No ads", text) { goTab(0) }
         Spacer(Modifier.height(16.dp))
         Text(
@@ -498,15 +507,21 @@ fun DrawerRow(icon: String, label: String, text: Color, onClick: () -> Unit) {
 
 @Composable
 fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
-    val unlocked = store.unlockedTests()
+    val unlocked = store.unlockedLessons()
     val green = Color(0xFF58CC02)
     val greenDark = Color(0xFF46A302)
     val offsets = listOf(0f, 0.16f, 0.28f, 0.16f, 0f, -0.16f, -0.28f, -0.16f)
     val units = listOf(
-        "Unit 1" to "Road basics & licensing",
-        "Unit 2" to "Signs, lanes & turns",
-        "Unit 3" to "Sharing the road safely",
-        "Unit 4" to "Final stretch — exam ready"
+        "Unit 1" to "Licensing, signs & signals",
+        "Unit 2" to "Right-of-way, lanes & turns",
+        "Unit 3" to "Speed, parking & sharing the road",
+        "Unit 4" to "Safe driving, alcohol & collisions"
+    )
+    val lessonCats = listOf(
+        listOf("Licensing & Permits", "Signs & Signals"),
+        listOf("Right-of-Way", "Lanes & Turns"),
+        listOf("Speed & Parking", "Sharing the Road"),
+        listOf("Safe Driving", "Alcohol & Drugs", "Insurance & Collisions", "Registration & Seniors")
     )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -542,14 +557,14 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
             }
         }
         for (unit in 0..3) {
-            val first = unit * 10 + 1
-            val last = min(37, first + 9)
+            val first = unit * 5 + 1
+            val last = first + 4
             item(key = "unit$unit") {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                         .background(green).padding(horizontal = 20.dp, vertical = 16.dp)
                 ) {
-                    Text(units[unit].first.uppercase() + "  •  TESTS $first–$last",
+                    Text(units[unit].first.uppercase() + "  •  LESSONS $first–$last",
                         color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp,
                         fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
                     Text(units[unit].second, color = Color.White, fontSize = 20.sp,
@@ -559,7 +574,7 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
             }
             for (n in first..last) {
                 item(key = "test$n") {
-                    val score = store.testScores[n]
+                    val score = store.lessonScores[n]
                     val locked = n > unlocked
                     val current = n == unlocked && score == null
                     BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
@@ -582,8 +597,10 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
                                         .clip(CircleShape)
                                         .background(if (locked) muted.copy(alpha = 0.35f) else greenDark)
                                         .clickable(enabled = !locked) {
-                                            val qs = QUESTIONS.shuffled(Random(n * 7919L)).take(15)
-                                            start(Session("Test $n", Mode.PRACTICE, makeItems(qs), "test", testNumber = n))
+                                            val cats = lessonCats[(n - 1) / 5]
+                                            val pool = QUESTIONS.filter { it.category in cats }
+                                            val qs = pool.shuffled(Random(n * 104729L)).take(10)
+                                            start(Session("Lesson $n", Mode.PRACTICE, makeItems(qs), "lesson", lessonNumber = n))
                                         },
                                     contentAlignment = Alignment.TopCenter
                                 ) {
@@ -602,7 +619,7 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
                                 }
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    when { score != null -> "Test $n • $score%"; current -> "Test $n • Start"; else -> "Test $n" },
+                                    when { score != null -> "Lesson $n • $score%"; current -> "Lesson $n • Start"; else -> "Lesson $n" },
                                     color = if (locked) muted else text, fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold, style = Tnum
                                 )
@@ -615,7 +632,7 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
             }
             if (unit < 3) {
                 item(key = "chest$unit") {
-                    val unitDone = (first..last).all { store.testScores.containsKey(it) }
+                    val unitDone = (first..last).all { store.lessonScores.containsKey(it) }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center
@@ -660,7 +677,7 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "Finish a test to unlock the next one. Daily Challenge, Adaptive Practice, Sign Lab, Mistakes and Favorites are in the side menu. Built from the California Driver's Handbook DL 600 (Rev. 6/2025).",
+                    "Finish a lesson to unlock the next one. Full numbered tests are in the Tests tab. Built from the California Driver's Handbook DL 600 (Rev. 6/2025).",
                     color = muted, fontSize = 12.sp, lineHeight = 17.sp
                 )
             }
@@ -725,6 +742,91 @@ fun ModeCard(emoji: String, title: String, subtitle: String, accent: Color, card
     }
 }
 
+
+
+// ---------- Tests tab: numbered grid like the reference app ----------
+@Composable
+fun TestsGridScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
+    val unlocked = store.unlockedTests()
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 82.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                Text("Tests", color = text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                Text("37 tests • 15 questions each • finish one to unlock the next",
+                    color = muted, fontSize = 14.sp)
+                Spacer(Modifier.height(6.dp))
+            }
+        }
+        items((1..37).toList()) { n ->
+            val score = store.testScores[n]
+            val locked = n > unlocked
+            val current = n == unlocked && score == null
+            Column(
+                modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                    .background(card)
+                    .border(
+                        if (current) 2.dp else 1.dp,
+                        if (current) Gold else MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(20.dp)
+                    )
+                    .clickable(enabled = !locked) {
+                        val qs = QUESTIONS.shuffled(Random(n * 7919L)).take(15)
+                        start(Session("Test $n", Mode.PRACTICE, makeItems(qs), "test", testNumber = n))
+                    }
+                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Mascot(variant = n % 3, gray = locked, modifier = Modifier.size(58.dp))
+                Spacer(Modifier.height(6.dp))
+                Text("Test $n", color = if (locked) muted else text,
+                    fontSize = 14.sp, fontWeight = FontWeight.Bold, style = Tnum)
+                Text(
+                    when { score != null -> "$score%"; current -> "Start"; else -> "Locked" },
+                    color = when { score != null -> Color(0xFF58CC02); current -> Gold; else -> muted },
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, style = Tnum
+                )
+            }
+        }
+        item {
+            Column(
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(card)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                    .clickable {
+                        start(Session("Random Test", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(15)), "random"))
+                    }
+                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AppIcon("dice", text, Modifier.size(58.dp))
+                Spacer(Modifier.height(6.dp))
+                Text("Random", color = text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("15 questions", color = muted, fontSize = 12.sp)
+            }
+        }
+        item {
+            Column(
+                modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(card)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                    .clickable {
+                        start(Session("Exam Simulator", Mode.EXAM, makeItems(QUESTIONS.shuffled().take(36)), "exam"))
+                    }
+                    .padding(vertical = 12.dp, horizontal = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                AppIcon("timer", text, Modifier.size(58.dp))
+                Spacer(Modifier.height(6.dp))
+                Text("Timer", color = text, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text("36 questions", color = muted, fontSize = 12.sp)
+            }
+        }
+    }
+}
 
 // ---------- Practice tab ----------
 @Composable
@@ -865,6 +967,11 @@ fun QuizScreen(
             while (store.examHistory.size > 10) store.examHistory.removeAt(0)
             store.xp += xp
             if (best > store.bestStreak) store.bestStreak = best
+            store.save()
+        }
+        if (session.lessonNumber > 0 && answers.isNotEmpty()) {
+            val pct = answers.count { it.chosen == it.item.correctIndex } * 100 / answers.size
+            if (pct > (store.lessonScores[session.lessonNumber] ?: -1)) store.lessonScores[session.lessonNumber] = pct
             store.save()
         }
         if (session.testNumber > 0 && answers.isNotEmpty()) {
@@ -1420,7 +1527,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             }
         }
         item {
-            Text("Drive Prep DMV Quest v2.3.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            Text("Drive Prep DMV Quest v2.4.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
                 color = muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
@@ -1705,7 +1812,14 @@ fun AppIcon(key: String, color: Color, modifier: Modifier = Modifier) {
         when (key) {
             "menu" -> { line(4f, 7f, 20f, 7f); line(4f, 12f, 20f, 12f); line(4f, 17f, 20f, 17f) }
             "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
-            "home" -> { path(listOf(4f to 11f, 12f to 4f, 20f to 11f), close = false); path(listOf(6f to 10f, 6f to 20f, 18f to 20f, 18f to 10f), close = false); rect(10f, 14f, 14f, 20f) }
+            "grid" -> {
+            listOf(0.28f to 0.28f, 0.72f to 0.28f, 0.28f to 0.72f, 0.72f to 0.72f).forEach { (fx, fy) ->
+                drawRoundRect(color, Offset(w * fx - w * 0.16f, h * fy - h * 0.16f),
+                    Size(w * 0.32f, h * 0.32f), androidx.compose.ui.geometry.CornerRadius(w * 0.08f),
+                    style = Stroke(width = sw))
+            }
+        }
+        "home" -> { path(listOf(4f to 11f, 12f to 4f, 20f to 11f), close = false); path(listOf(6f to 10f, 6f to 20f, 18f to 20f, 18f to 10f), close = false); rect(10f, 14f, 14f, 20f) }
             "target" -> { circle(12f, 12f, 9f); circle(12f, 12f, 5f); circle(12f, 12f, 1.6f, fill = true) }
             "chart" -> { line(4f, 20f, 20f, 20f); line(7f, 20f, 7f, 13f); line(12f, 20f, 12f, 8f); line(17f, 20f, 17f, 11f) }
             "calendar" -> { rect(4f, 6f, 20f, 20f); line(4f, 10f, 20f, 10f); line(8f, 4f, 8f, 8f); line(16f, 4f, 16f, 8f); circle(12f, 15f, 1.6f, fill = true) }
