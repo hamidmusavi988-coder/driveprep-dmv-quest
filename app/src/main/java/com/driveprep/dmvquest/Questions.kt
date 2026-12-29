@@ -17,19 +17,19 @@ data class Question(
     val sign: String? = null
 )
 
-data class Category(val name: String, val emoji: String, val tagline: String)
+data class Category(val name: String, val icon: String, val tagline: String)
 
 val CATEGORIES = listOf(
-    Category("Licensing & Permits", "🪪", "Permits, provisional rules, the drive test"),
-    Category("Signs & Signals", "🛑", "Shapes, colors, lights and what they demand"),
-    Category("Right-of-Way", "🔀", "Intersections, turns and roundabouts"),
-    Category("Lanes & Turns", "🛣️", "Lane markings, merging, U-turns, parking"),
-    Category("Speed & Parking", "⏱️", "Limits, zones, curbs and stopping"),
-    Category("Sharing the Road", "🚲", "Trucks, buses, bikes, pedestrians, animals"),
-    Category("Safe Driving", "🛡️", "Scanning, skids, weather, emergencies"),
-    Category("Alcohol & Drugs", "🚫", "BAC limits and DUI consequences"),
-    Category("Insurance & Collisions", "💥", "Coverage minimums and crash duties"),
-    Category("Registration & Seniors", "📋", "Registration, reexamination, senior driving")
+    Category("Licensing & Permits", "id", "Permits, provisional rules, the drive test"),
+    Category("Signs & Signals", "stop", "Shapes, colors, lights and what they demand"),
+    Category("Right-of-Way", "yield", "Intersections, turns and roundabouts"),
+    Category("Lanes & Turns", "lanes", "Lane markings, merging, U-turns, parking"),
+    Category("Speed & Parking", "speed", "Limits, zones, curbs and stopping"),
+    Category("Sharing the Road", "bike", "Trucks, buses, bikes, pedestrians, animals"),
+    Category("Safe Driving", "shield", "Scanning, skids, weather, emergencies"),
+    Category("Alcohol & Drugs", "ban", "BAC limits and DUI consequences"),
+    Category("Insurance & Collisions", "crash", "Coverage minimums and crash duties"),
+    Category("Registration & Seniors", "doc", "Registration, reexamination, senior driving")
 )
 
 private var nextId = 1

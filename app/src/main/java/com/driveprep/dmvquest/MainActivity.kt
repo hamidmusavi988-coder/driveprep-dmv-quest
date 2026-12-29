@@ -17,6 +17,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -95,6 +100,7 @@ class Store(context: Context) {
     val recovery: MutableMap<Int, Int> = mutableMapOf()
     val bookmarks: MutableSet<Int> = mutableSetOf()
     val examHistory: MutableList<Int> = mutableListOf()
+    val testScores: MutableMap<Int, Int> = mutableMapOf()
 
     init {
         prefs.getString("qStats", "")?.split(";")?.filter { it.isNotBlank() }?.forEach {
@@ -103,6 +109,9 @@ class Store(context: Context) {
         prefs.getString("mistakes", "")?.split(",")?.filter { it.isNotBlank() }?.forEach { mistakes.add(it.toInt()) }
         prefs.getString("bookmarks", "")?.split(",")?.filter { it.isNotBlank() }?.forEach { bookmarks.add(it.toInt()) }
         prefs.getString("examHistory", "")?.split(",")?.filter { it.isNotBlank() }?.forEach { examHistory.add(it.toInt()) }
+        prefs.getString("testScores", "")?.split(";")?.filter { it.isNotBlank() }?.forEach {
+            val p = it.split(":"); if (p.size == 2) testScores[p[0].toInt()] = p[1].toInt()
+        }
         val today = LocalDate.now().toString()
         if (todayDate != today) { todayDate = today; todayCount = 0 }
     }
@@ -119,13 +128,14 @@ class Store(context: Context) {
             .putString("mistakes", mistakes.joinToString(","))
             .putString("bookmarks", bookmarks.joinToString(","))
             .putString("examHistory", examHistory.joinToString(","))
+            .putString("testScores", testScores.entries.joinToString(";") { "${it.key}:${it.value}" })
             .apply()
     }
 
     fun resetAll() {
         xp = 0; totalAnswered = 0; totalCorrect = 0; bestStreak = 0; dayStreak = 0
         lastPlayDate = ""; todayCount = 0; examsTaken = 0; examsPassed = 0; signBest = 0
-        qStats.clear(); mistakes.clear(); recovery.clear(); bookmarks.clear(); examHistory.clear()
+        qStats.clear(); mistakes.clear(); recovery.clear(); bookmarks.clear(); examHistory.clear(); testScores.clear()
         save()
     }
 
@@ -149,6 +159,7 @@ class Store(context: Context) {
         save()
     }
 
+    fun unlockedTests(): Int = ((testScores.keys.maxOrNull() ?: 0) + 1).coerceIn(1, 37)
     fun accuracy(): Int = if (totalAnswered == 0) 0 else totalCorrect * 100 / totalAnswered
     fun level(): Int = xp / 500 + 1
     fun levelProgress(): Float = (xp % 500) / 500f
@@ -165,7 +176,7 @@ class Store(context: Context) {
 // ---------- Quiz model ----------
 enum class Mode { PRACTICE, EXAM }
 data class QuizItem(val q: Question, val options: List<String>, val correctIndex: Int)
-data class Session(val title: String, val mode: Mode, val items: List<QuizItem>, val kind: String)
+data class Session(val title: String, val mode: Mode, val items: List<QuizItem>, val kind: String, val testNumber: Int = 0)
 data class AnswerRecord(val item: QuizItem, val chosen: Int, val sure: Boolean)
 data class ResultData(val session: Session, val answers: List<AnswerRecord>, val xpEarned: Int, val bestStreak: Int, val seconds: Int)
 
@@ -235,6 +246,8 @@ fun App() {
         catch (_: Exception) { false }
     }
     val screenKey = when { !store.onboarded -> "onboard"; session != null -> "quiz"; result != null -> "result"; else -> "tab$tab" }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
     MaterialTheme(colorScheme = scheme, typography = type) {
         Surface(modifier = Modifier.fillMaxSize(), color = bg) {
           Crossfade(targetState = screenKey, animationSpec = tween(if (reducedMotion) 0 else 190), label = "screen") { key ->
@@ -251,15 +264,29 @@ fun App() {
                         if (wrong.isNotEmpty()) session = Session("Mistake Garage", Mode.PRACTICE, makeItems(wrong.shuffled()), "mistakes")
                     })
                 else -> {
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            when (tab) {
-                                0 -> HomeScreen(store, card, text, muted) { s -> session = s }
-                                1 -> PracticeScreen(store, card, text, muted) { s -> session = s }
-                                else -> StatsScreen(store, card, text, muted) { tick++ }
-                            }
+                    ModalNavigationDrawer(
+                        drawerState = drawerState,
+                        drawerContent = {
+                            AppDrawer(store, card, text, muted,
+                                goTab = { tab = it; scope.launch { drawerState.close() } },
+                                start = { s -> session = s; scope.launch { drawerState.close() } },
+                                refresh = { tick++ })
                         }
-                        BottomBar(tab, card, text) { tab = it }
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            TopBar(
+                                title = when (tab) { 0 -> "Tests"; 1 -> "Practice"; else -> "Progress" },
+                                card = card, text = text
+                            ) { scope.launch { drawerState.open() } }
+                            Box(modifier = Modifier.weight(1f)) {
+                                when (tab) {
+                                    0 -> HomeScreen(store, card, text, muted) { s -> session = s }
+                                    1 -> PracticeScreen(store, card, text, muted) { s -> session = s }
+                                    else -> StatsScreen(store, card, text, muted) { tick++ }
+                                }
+                            }
+                            BottomBar(tab, card, text) { tab = it }
+                        }
                     }
                 }
             }
@@ -272,7 +299,7 @@ fun App() {
 
 @Composable
 fun BottomBar(tab: Int, card: Color, text: Color, onTab: (Int) -> Unit) {
-    val items = listOf("🏠" to "Home", "🎯" to "Practice", "📊" to "Progress")
+    val items = listOf("home" to "Tests", "target" to "Practice", "chart" to "Progress")
     Column(modifier = Modifier.fillMaxWidth().background(card)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(
@@ -290,7 +317,7 @@ fun BottomBar(tab: Int, card: Color, text: Color, onTab: (Int) -> Unit) {
                             .background(if (tab == i) Gold else Color.Transparent)
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(emoji, fontSize = 19.sp)
+                    AppIcon(emoji, if (tab == i) Navy else text.copy(alpha = 0.55f), Modifier.size(24.dp))
                     Text(label, fontSize = 12.sp, color = if (tab == i) text else text.copy(alpha = 0.6f),
                         fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
                 }
@@ -308,7 +335,7 @@ fun Onboarding(store: Store, onDone: () -> Unit) {
         modifier = Modifier.fillMaxSize().background(Navy).statusBarsPadding().navigationBarsPadding().padding(horizontal = 28.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text("🚗", fontSize = 56.sp)
+        Mascot(variant = 1, gray = false, modifier = Modifier.size(120.dp))
         Text("Drive Prep", color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.ExtraBold)
         Text("DMV QUEST", color = Gold, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = 4.sp)
         Spacer(Modifier.height(14.dp))
@@ -362,89 +389,228 @@ fun GoldButton(label: String, onClick: () -> Unit) {
     ) { Text(label, fontWeight = FontWeight.Bold, fontSize = 17.sp) }
 }
 
-// ---------- Home ----------
+// ---------- Home: test grid ----------
+@Composable
+fun TopBar(title: String, card: Color, text: Color, onMenu: () -> Unit) {
+    Column(modifier = Modifier.fillMaxWidth().background(card)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 60.dp)
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp)).clickable { onMenu() },
+                contentAlignment = Alignment.Center
+            ) { AppIcon("menu", text, Modifier.size(26.dp)) }
+            Text(
+                title, color = text, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.3).sp, textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(48.dp))
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+    }
+}
+
+@Composable
+fun AppDrawer(
+    store: Store, card: Color, text: Color, muted: Color,
+    goTab: (Int) -> Unit, start: (Session) -> Unit, refresh: () -> Unit
+) {
+    ModalDrawerSheet(modifier = Modifier.widthIn(max = 320.dp), drawerContainerColor = card) {
+        Column(
+            modifier = Modifier.fillMaxWidth().background(Gold).statusBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 24.dp)
+        ) {
+            Mascot(variant = 2, gray = false, modifier = Modifier.size(84.dp))
+            Spacer(Modifier.height(10.dp))
+            Text("Your DMV Test", color = Navy, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
+            Text("Level ${store.level()}  •  ${store.xp} XP  •  ${store.dayStreak} day streak",
+                color = Navy.copy(alpha = 0.75f), fontSize = 14.sp, style = Tnum)
+        }
+        Spacer(Modifier.height(12.dp))
+        DrawerRow("doc", "Tests", text) { goTab(0) }
+        DrawerRow("wrench", "My Mistakes (${store.mistakes.size})", text) {
+            val qs = QUESTIONS.filter { store.mistakes.contains(it.id) }.shuffled()
+            if (qs.isNotEmpty()) start(Session("Mistake Garage", Mode.PRACTICE, makeItems(qs.take(15)), "mistakes"))
+            else goTab(0)
+        }
+        DrawerRow("star", "Favorites (${store.bookmarks.size})", text) {
+            val qs = (QUESTIONS + signQuestions()).filter { store.bookmarks.contains(it.id) }.shuffled()
+            if (qs.isNotEmpty()) start(Session("Bookmarks", Mode.PRACTICE, makeItems(qs.take(15)), "bookmarks"))
+            else goTab(0)
+        }
+        DrawerRow("target", "Practice by Category", text) { goTab(1) }
+        DrawerRow("chart", "Progress", text) { goTab(2) }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            AppIcon("moon", text, Modifier.size(24.dp))
+            Spacer(Modifier.width(16.dp))
+            Text("Dark mode", color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+            Switch(checked = store.dark, onCheckedChange = { store.dark = it; store.save(); refresh() })
+        }
+        DrawerRow("shield", "Privacy — everything stays on this phone", text) { goTab(2) }
+        DrawerRow("ban", "No ads", text) { goTab(0) }
+        Spacer(Modifier.height(16.dp))
+        Text(
+            "Built from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            color = muted, fontSize = 12.sp, lineHeight = 17.sp,
+            modifier = Modifier.padding(horizontal = 24.dp)
+        )
+    }
+}
+
+@Composable
+fun DrawerRow(icon: String, label: String, text: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).clickable { onClick() }
+            .padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        AppIcon(icon, text, Modifier.size(24.dp))
+        Spacer(Modifier.width(16.dp))
+        Text(label, color = text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
 @Composable
 fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        item {
-            Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Navy).padding(20.dp)
-            ) {
+    val unlocked = store.unlockedTests()
+    LazyVerticalGrid(
+        columns = GridCells.Adaptive(minSize = 78.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+            Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Drive Prep DMV Quest", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                        Text(store.goal + "  •  Level " + store.level(), color = Gold, fontWeight = FontWeight.SemiBold)
+                        Text("Drive Prep DMV Quest", color = text, fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp)
+                        Text(store.goal + "  •  Level " + store.level() + "  •  " + store.xp + " XP",
+                            color = muted, fontSize = 14.sp, style = Tnum)
                     }
-                    Text("🔥 " + store.dayStreak, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    AppIcon("flame", Gold, Modifier.size(22.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${store.dayStreak}", color = text, fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold, style = Tnum)
                 }
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
                 LinearProgressIndicator(
                     progress = { store.levelProgress() },
-                    modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(6.dp)),
-                    color = Gold, trackColor = Navy2
+                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(5.dp)),
+                    color = Gold, trackColor = muted.copy(alpha = 0.2f)
                 )
                 Spacer(Modifier.height(8.dp))
-                Row {
-                    Text("${store.xp} XP", color = Color(0xFFC9D6EA), fontSize = 13.sp, style = Tnum)
-                    Spacer(Modifier.weight(1f))
-                    Text("Daily goal ${min(store.todayCount, store.dailyGoal)}/${store.dailyGoal}", color = Color(0xFFC9D6EA), fontSize = 13.sp, style = Tnum)
+                Text(
+                    "Daily goal ${min(store.todayCount, store.dailyGoal)}/${store.dailyGoal} questions  •  " +
+                        "${store.testScores.size} of 37 tests finished",
+                    color = muted, fontSize = 13.sp, style = Tnum
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+        gridItems((1..37).toList()) { n ->
+            val score = store.testScores[n]
+            val locked = n > unlocked
+            val current = n == unlocked && score == null
+            Column(
+                modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                    .background(card)
+                    .border(
+                        if (current) 2.dp else 1.dp,
+                        if (current) Gold else MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(20.dp)
+                    )
+                    .clickable(enabled = !locked) {
+                        val qs = QUESTIONS.shuffled(Random(n * 7919L)).take(15)
+                        start(Session("Test $n", Mode.PRACTICE, makeItems(qs), "test", testNumber = n))
+                    }
+                    .padding(vertical = 10.dp, horizontal = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(contentAlignment = Alignment.TopEnd) {
+                    Mascot(variant = n % 3, gray = locked, modifier = Modifier.size(54.dp))
+                    if (locked) AppIcon("lock", muted, Modifier.size(16.dp))
                 }
-                Spacer(Modifier.height(6.dp))
-                LinearProgressIndicator(
-                    progress = { min(1f, store.todayCount.toFloat() / store.dailyGoal) },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(6.dp)),
-                    color = Gold.copy(alpha = 0.65f), trackColor = Navy2
+                Spacer(Modifier.height(4.dp))
+                Text("Test $n", color = if (locked) muted else text, fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold, style = Tnum)
+                Text(
+                    when { score != null -> "$score%"; current -> "Start"; locked -> "Locked"; else -> " " },
+                    color = if (score != null && score >= 80) Good else muted,
+                    fontSize = 12.sp, fontWeight = FontWeight.Bold, style = Tnum
                 )
             }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatMini("🎯", "${store.accuracy()}%", "Accuracy", card, text, muted, Modifier.weight(1f))
-                StatMini("✅", "${store.totalCorrect}/${store.totalAnswered}", "Answered", card, text, muted, Modifier.weight(1f))
-                StatMini("⚡", "${store.bestStreak}", "Best streak", card, text, muted, Modifier.weight(1f))
-            }
-        }
-        item { Text("Today's drive", color = text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold) }
-        item {
-            ModeCard("📅", "Daily Challenge", "10 questions picked for today — same set all day", Gold, card, text, muted) {
-                val seed = LocalDate.now().toEpochDay()
-                val qs = QUESTIONS.shuffled(Random(seed)).take(10)
-                start(Session("Daily Challenge", Mode.PRACTICE, makeItems(qs), "daily"))
+            SpecialTile("dice", "Random", card, text) {
+                start(Session("Random Test", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(15)), "random"))
             }
         }
         item {
-            ModeCard("🏁", "Exam Simulator", "36 questions, 40 minutes, pass at 30 — like the real DMV test", Bad, card, text, muted) {
+            SpecialTile("timer", "Timer Exam", card, text) {
                 start(Session("Exam Simulator", Mode.EXAM, makeItems(QUESTIONS.shuffled().take(36)), "exam"))
             }
         }
-        item {
-            ModeCard("🧠", "Adaptive Practice", "Targets your mistakes and unseen questions first", Teal, card, text, muted) {
-                start(Session("Adaptive Practice", Mode.PRACTICE, makeItems(adaptiveQuestions(store, 12)), "adaptive"))
+        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+            Column {
+                Spacer(Modifier.height(16.dp))
+                Text("More ways to practice", color = text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                ModeCard("calendar", "Daily Challenge", "10 questions picked for today — same set all day", Gold, card, text, muted) {
+                    val seed = LocalDate.now().toEpochDay()
+                    val qs = QUESTIONS.shuffled(Random(seed)).take(10)
+                    start(Session("Daily Challenge", Mode.PRACTICE, makeItems(qs), "daily"))
+                }
+                ModeCard("brain", "Adaptive Practice", "Targets your mistakes and unseen questions first", Teal, card, text, muted) {
+                    start(Session("Adaptive Practice", Mode.PRACTICE, makeItems(adaptiveQuestions(store, 12)), "adaptive"))
+                }
+                ModeCard("stop", "Sign Lab", "Recognize real road signs drawn on screen", Navy2, card, text, muted) {
+                    start(Session("Sign Lab", Mode.PRACTICE, makeItems(signQuestions().shuffled()), "signs"))
+                }
+                ModeCard("wrench", "Mistake Garage",
+                    if (store.mistakes.isEmpty()) "All clear — no mistakes waiting. Missed questions land here for repair"
+                    else "${store.mistakes.size} questions waiting for repair — answer right twice to clear each",
+                    Gold, card, text, muted) {
+                    val qs = QUESTIONS.filter { store.mistakes.contains(it.id) }.shuffled()
+                    if (qs.isNotEmpty()) start(Session("Mistake Garage", Mode.PRACTICE, makeItems(qs.take(15)), "mistakes"))
+                }
+                ModeCard("bookmark", "Bookmarks",
+                    if (store.bookmarks.isEmpty()) "Nothing saved yet — tap the bookmark on any question to save it here"
+                    else "${store.bookmarks.size} saved questions",
+                    Gold, card, text, muted) {
+                    val qs = (QUESTIONS + signQuestions()).filter { store.bookmarks.contains(it.id) }.shuffled()
+                    if (qs.isNotEmpty()) start(Session("Bookmarks", Mode.PRACTICE, makeItems(qs.take(15)), "bookmarks"))
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "Finish a test to unlock the next one. Built from the California Driver's Handbook DL 600 (Rev. 6/2025) — always confirm rules in the current handbook.",
+                    color = muted, fontSize = 12.sp, lineHeight = 17.sp
+                )
             }
         }
-        item {
-            ModeCard("🛑", "Sign Lab", "Recognize real road signs drawn on screen", Navy2, card, text, muted) {
-                start(Session("Sign Lab", Mode.PRACTICE, makeItems(signQuestions().shuffled()), "signs"))
-            }
-        }
-        item {
-            ModeCard("🔧", "Mistake Garage", if (store.mistakes.isEmpty()) "All clear — no mistakes waiting. Missed questions land here for repair" else "${store.mistakes.size} questions waiting for repair — answer right twice to clear each", Color(0xFF8E5BD6), card, text, muted) {
-                val qs = QUESTIONS.filter { store.mistakes.contains(it.id) }.shuffled()
-                if (qs.isNotEmpty()) start(Session("Mistake Garage", Mode.PRACTICE, makeItems(qs.take(15)), "mistakes"))
-            }
-        }
-        item {
-            ModeCard("🔖", "Bookmarks", if (store.bookmarks.isEmpty()) "Nothing saved yet — tap the tag on any question to save it here" else "${store.bookmarks.size} saved questions", Color(0xFFE08A00), card, text, muted) {
-                val qs = (QUESTIONS + signQuestions()).filter { store.bookmarks.contains(it.id) }.shuffled()
-                if (qs.isNotEmpty()) start(Session("Bookmarks", Mode.PRACTICE, makeItems(qs.take(15)), "bookmarks"))
-            }
-        }
-        item {
-            Text(
-                "Built from the California Driver's Handbook DL 600 (Rev. 6/2025). Practice questions — always confirm rules in the current handbook.",
-                color = muted, fontSize = 12.sp, lineHeight = 17.sp
-            )
-        }
+    }
+}
+
+@Composable
+fun SpecialTile(icon: String, label: String, card: Color, text: Color, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(card)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+            .clickable { onClick() }.padding(vertical = 14.dp, horizontal = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        AppIcon(icon, Navy, Modifier.size(46.dp))
+        Spacer(Modifier.height(6.dp))
+        Text(label, color = text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(" ", fontSize = 12.sp)
     }
 }
 
@@ -455,7 +621,7 @@ fun StatMini(emoji: String, value: String, label: String, card: Color, text: Col
             .background(card, RoundedCornerShape(16.dp)).padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(emoji, fontSize = 19.sp)
+        AppIcon(emoji, Navy, Modifier.size(26.dp))
         Spacer(Modifier.height(4.dp))
         Text(value, color = text, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, style = Tnum, maxLines = 1)
         Text(label, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -472,9 +638,9 @@ fun ModeCard(emoji: String, title: String, subtitle: String, accent: Color, card
         ) {
             Box(
                 modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    .background(Gold.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
-            ) { Text(emoji, fontSize = 24.sp) }
+            ) { AppIcon(emoji, Navy, Modifier.size(28.dp)) }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp,
@@ -499,19 +665,19 @@ fun PracticeScreen(store: Store, card: Color, text: Color, muted: Color, start: 
             Spacer(Modifier.height(6.dp))
         }
         item {
-            ModeCard("🔢", "Numbers Drill", "Distances, speeds, fines and deadlines only", Teal, card, text, muted) {
+            ModeCard("speed", "Numbers Drill", "Distances, speeds, fines and deadlines only", Teal, card, text, muted) {
                 val qs = QUESTIONS.filter { q -> q.text.any { it.isDigit() } || q.options.any { o -> o.any { it.isDigit() } } }.shuffled().take(12)
                 start(Session("Numbers Drill", Mode.PRACTICE, makeItems(qs), "numbers"))
             }
         }
         item {
-            ModeCard("🎬", "Scenario Challenge", "Real-road situations — the hardest questions", Bad, card, text, muted) {
+            ModeCard("crash", "Scenario Challenge", "Real-road situations — the hardest questions", Bad, card, text, muted) {
                 val qs = QUESTIONS.filter { it.difficulty == 3 }.shuffled().take(12)
                 start(Session("Scenario Challenge", Mode.PRACTICE, makeItems(qs), "scenario"))
             }
         }
         item {
-            ModeCard("⚡", "Speed Round", "20 quick questions, instant feedback", Gold, card, text, muted) {
+            ModeCard("timer", "Speed Round", "20 quick questions, instant feedback", Gold, card, text, muted) {
                 start(Session("Speed Round", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(20)), "speed"))
             }
         }
@@ -527,7 +693,7 @@ fun PracticeScreen(store: Store, card: Color, text: Color, muted: Color, start: 
                     }.padding(vertical = 14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(cat.emoji, fontSize = 26.sp)
+                    AppIcon(cat.icon, Navy, Modifier.size(30.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(cat.name, color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
@@ -598,6 +764,11 @@ fun QuizScreen(
             if (best > store.bestStreak) store.bestStreak = best
             store.save()
         }
+        if (session.testNumber > 0 && answers.isNotEmpty()) {
+            val pct = answers.count { it.chosen == it.item.correctIndex } * 100 / answers.size
+            if (pct > (store.testScores[session.testNumber] ?: -1)) store.testScores[session.testNumber] = pct
+            store.save()
+        }
         if (session.kind == "signs") {
             val pct = if (answers.isEmpty()) 0 else answers.count { it.chosen == it.item.correctIndex } * 100 / answers.size
             if (pct > store.signBest) { store.signBest = pct; store.save() }
@@ -625,17 +796,18 @@ fun QuizScreen(
         // Header
         Column(modifier = Modifier.fillMaxWidth().background(Navy).padding(horizontal = 20.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("✕", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.size(48.dp).clickable { onExit() }.padding(12.dp))
+                Box(modifier = Modifier.size(48.dp).clickable { onExit() }, contentAlignment = Alignment.Center) {
+                    AppIcon("close", Color.White, Modifier.size(24.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(session.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     Text("Question ${index + 1} of ${items.size}  •  ${q.category}", color = Color(0xFFC9D6EA), fontSize = 12.sp)
                 }
                 if (isExam) {
                     val m = secondsLeft / 60; val s = secondsLeft % 60
-                    Text("⏱ %d:%02d".format(m, s), color = if (secondsLeft < 300) Bad else Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp, style = Tnum)
+                    Row(verticalAlignment = Alignment.CenterVertically) { AppIcon("timer", if (secondsLeft < 300) Bad else Gold, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("%d:%02d".format(m, s), color = if (secondsLeft < 300) Bad else Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp, style = Tnum) }
                 } else {
-                    Text("🔥 $streak", color = Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) { AppIcon("flame", Gold, Modifier.size(20.dp)); Spacer(Modifier.width(4.dp)); Text("$streak", color = Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp, style = Tnum) }
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -657,7 +829,8 @@ fun QuizScreen(
                 Text(q.section + " • Handbook DL 600", color = muted, fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
                 val marked = store.bookmarks.contains(q.id)
-                Text(if (marked) "🔖" else "🏷️", fontSize = 20.sp,
+                Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) { AppIcon("bookmark", if (marked) Gold else muted, Modifier.size(24.dp)) }
+                Text("", fontSize = 1.sp,
                     modifier = Modifier.size(48.dp).clickable {
                         if (marked) store.bookmarks.remove(q.id) else store.bookmarks.add(q.id)
                         store.save(); bookmarkTick++
@@ -675,8 +848,8 @@ fun QuizScreen(
 
             if (!isExam && !revealed) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ConfidenceChip("💪 I'm sure", sure, card, text) { sure = true }
-                    ConfidenceChip("🤔 Guessing", !sure, card, text) { sure = false }
+                    ConfidenceChip("I'm sure", sure, card, text) { sure = true }
+                    ConfidenceChip("Guessing", !sure, card, text) { sure = false }
                 }
             }
 
@@ -709,10 +882,13 @@ fun QuizScreen(
                                 .background(if (isChosen) Gold else muted.copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text(
-                                if (revealed && isCorrect) "✓" else if (revealed && isChosen) "✗" else ('A' + i).toString(),
-                                color = if (isChosen) Navy else text, fontWeight = FontWeight.Bold
-                            )
+                            if (revealed && (isCorrect || isChosen)) {
+                                AppIcon(if (isCorrect) "check" else "close",
+                                    if (isCorrect) Good else Bad, Modifier.size(18.dp))
+                            } else {
+                                Text(('A' + i).toString(),
+                                    color = if (isChosen) Navy else text, fontWeight = FontWeight.Bold)
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(option, color = text, fontSize = 16.sp, lineHeight = 24.sp, modifier = Modifier.weight(1f))
@@ -722,12 +898,12 @@ fun QuizScreen(
 
             if (!isExam && !revealed) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SmallAction("✂️ 50:50 ($lifelines)", lifelines > 0, card, text) {
+                    SmallAction("50:50  ($lifelines left)", lifelines > 0, card, text) {
                         val wrong = item.options.indices.filter { it != item.correctIndex && !hidden.contains(it) }.shuffled()
                         hidden = hidden + wrong.take(2)
                         lifelines--
                     }
-                    SmallAction("💡 Hint", true, card, text) { hintShown = true }
+                    SmallAction("Hint", true, card, text) { hintShown = true }
                 }
                 if (hintShown) {
                     Text("Hint: this rule lives in ${q.section} of the handbook. Think about what keeps everyone safest.",
@@ -741,7 +917,7 @@ fun QuizScreen(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                         .background(if (ok) Good.copy(alpha = 0.14f) else Bad.copy(alpha = 0.14f)).padding(16.dp)
                 ) {
-                    Text(if (ok) "✅ Correct!" else "❌ Not quite", color = text, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    Text(if (ok) "Correct!" else "Not quite", color = text, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     Spacer(Modifier.height(6.dp))
                     Text(q.explanation, color = text, fontSize = 15.sp, lineHeight = 23.sp)
                 }
@@ -791,7 +967,7 @@ fun QuizScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = Navy, contentColor = Color.White)
                 ) { Text("Check answer", fontWeight = FontWeight.Bold, fontSize = 17.sp) }
             } else {
-                GoldButton(if (index == items.lastIndex) "See results  🏁" else "Next question  →") {
+                GoldButton(if (index == items.lastIndex) "See results" else "Next question  →") {
                     if (index == items.lastIndex) finish()
                     else {
                         index++; chosen = -1; revealed = false; sure = true
@@ -859,12 +1035,12 @@ fun ResultsScreen(
             ) {
                 Text(
                     when {
-                        isExam && passed -> "🎉 PASS!"
-                        isExam -> "📚 Not yet"
-                        pct >= 90 -> "🏆 Outstanding!"
-                        pct >= 70 -> "👏 Great drive!"
-                        pct >= 50 -> "💪 Keep going"
-                        else -> "🔧 Time for the garage"
+                        isExam && passed -> "PASS!"
+                        isExam -> "Not yet"
+                        pct >= 90 -> "Outstanding!"
+                        pct >= 70 -> "Great drive!"
+                        pct >= 50 -> "Keep going"
+                        else -> "Time for the garage"
                     },
                     color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold
                 )
@@ -891,9 +1067,9 @@ fun ResultsScreen(
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatMini("⭐", "+${result.xpEarned}", "XP earned", card, text, muted, Modifier.weight(1f))
-                StatMini("🔥", "${result.bestStreak}", "Best streak", card, text, muted, Modifier.weight(1f))
-                StatMini("⏱", "${result.seconds / 60}:${"%02d".format(result.seconds % 60)}", "Time", card, text, muted, Modifier.weight(1f))
+                StatMini("star", "+${result.xpEarned}", "XP earned", card, text, muted, Modifier.weight(1f))
+                StatMini("flame", "${result.bestStreak}", "Best streak", card, text, muted, Modifier.weight(1f))
+                StatMini("timer", "${result.seconds / 60}:${"%02d".format(result.seconds % 60)}", "Time", card, text, muted, Modifier.weight(1f))
             }
         }
         if (!isExam && sureTotal > 0) {
@@ -932,7 +1108,7 @@ fun ResultsScreen(
                     onClick = onRetryMistakes,
                     modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Bad, contentColor = Color.White)
-                ) { Text("🔧 Retry ${wrong.size} missed questions", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
+                ) { Text("Retry ${wrong.size} missed questions", fontWeight = FontWeight.Bold, fontSize = 16.sp) }
             }
             item {
                 OutlinedButton(
@@ -970,13 +1146,13 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Text("Your progress", color = text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-            Text("Level ${store.level()}  •  ${store.xp} XP  •  🔥 ${store.dayStreak} day streak", color = muted, fontSize = 14.sp)
+            Text("Level ${store.level()}  •  ${store.xp} XP  •  ${store.dayStreak} day streak", color = muted, fontSize = 14.sp)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StatMini("🎯", "${store.accuracy()}%", "Accuracy", card, text, muted, Modifier.weight(1f))
-                StatMini("🏁", "${store.examsPassed}/${store.examsTaken}", "Exams passed", card, text, muted, Modifier.weight(1f))
-                StatMini("🛑", "${store.signBest}%", "Best Sign Lab", card, text, muted, Modifier.weight(1f))
+                StatMini("target", "${store.accuracy()}%", "Accuracy", card, text, muted, Modifier.weight(1f))
+                StatMini("flag", "${store.examsPassed}/${store.examsTaken}", "Exams passed", card, text, muted, Modifier.weight(1f))
+                StatMini("stop", "${store.signBest}%", "Best Sign Lab", card, text, muted, Modifier.weight(1f))
             }
         }
         if (store.examHistory.isNotEmpty()) {
@@ -1002,7 +1178,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             val mastery = if (seen == 0) 0 else correct * 100 / seen
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 Row {
-                    Text(cat.emoji + "  " + cat.name, color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    AppIcon(cat.icon, Navy, Modifier.size(22.dp)); Spacer(Modifier.width(10.dp)); Text(cat.name, color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text(if (seen == 0) "—" else "$mastery%", color = muted, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1019,14 +1195,14 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
         item { Text("Achievements", color = text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) }
         item {
             val achievements = listOf(
-                Triple("🚦", "First Drive", store.totalAnswered >= 10),
-                Triple("💯", "Century Club", store.totalAnswered >= 100),
-                Triple("🎯", "Sharp Shooter", store.totalAnswered >= 50 && store.accuracy() >= 90),
-                Triple("🏁", "Exam Ready", store.examsPassed >= 1),
-                Triple("🛑", "Sign Master", store.signBest >= 90),
-                Triple("⚡", "On Fire", store.bestStreak >= 10),
-                Triple("🔥", "Week Warrior", store.dayStreak >= 3),
-                Triple("⭐", "Rising Star", store.level() >= 3)
+                Triple("stop", "First Drive", store.totalAnswered >= 10),
+                Triple("star", "Century Club", store.totalAnswered >= 100),
+                Triple("target", "Sharp Shooter", store.totalAnswered >= 50 && store.accuracy() >= 90),
+                Triple("flag", "Exam Ready", store.examsPassed >= 1),
+                Triple("stop", "Sign Master", store.signBest >= 90),
+                Triple("flame", "On Fire", store.bestStreak >= 10),
+                Triple("flame", "Week Warrior", store.dayStreak >= 3),
+                Triple("star", "Rising Star", store.level() >= 3)
             )
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 achievements.chunked(4).forEach { row ->
@@ -1038,7 +1214,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
                                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)).padding(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(if (unlocked) emoji else "🔒", fontSize = 24.sp)
+                                AppIcon(if (unlocked) emoji else "lock", if (unlocked) Navy else muted, Modifier.size(28.dp))
                                 Text(label, color = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                             }
                         }
@@ -1050,11 +1226,11 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
         item {
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("🌙 Dark mode", color = text, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Text("Dark mode", color = text, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                     Switch(checked = store.dark, onCheckedChange = { store.dark = it; store.save(); refresh() })
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("📳 Vibration feedback", color = text, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                    Text("Vibration feedback", color = text, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                     Switch(checked = store.haptics, onCheckedChange = { store.haptics = it; store.save(); refresh() })
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1087,7 +1263,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             }
         }
         item {
-            Text("Drive Prep DMV Quest v1.1.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            Text("Drive Prep DMV Quest v2.0.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
                 color = muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
@@ -1221,11 +1397,11 @@ fun SignDrawing(key: String, modifier: Modifier = Modifier) {
                     "merge" -> {
                         drawLine(Color.Black, Offset(cx - w * 0.06f, h * 0.78f), Offset(cx - w * 0.06f, h * 0.30f), strokeWidth = w * 0.05f)
                         drawLine(Color.Black, Offset(cx + w * 0.22f, h * 0.78f), Offset(cx - w * 0.02f, h * 0.45f), strokeWidth = w * 0.05f)
-                        text("▲", cx - w * 0.06f, h * 0.34f, w * 0.20f, Color.Black)
+                        drawPath(poly(listOf(Offset(cx - w * 0.06f, h * 0.24f), Offset(cx - w * 0.14f, h * 0.38f), Offset(cx + w * 0.02f, h * 0.38f))), Color.Black)
                     }
                     "slippery" -> {
                         drawRoundRect(Color.Black, Offset(cx - w * 0.20f, cy - h * 0.22f), Size(w * 0.40f, h * 0.20f), androidx.compose.ui.geometry.CornerRadius(w * 0.05f))
-                        text("〰", cx, cy + h * 0.28f, w * 0.45f, Color.Black)
+                        drawLine(Color.Black, Offset(cx - w * 0.22f, cy + h * 0.20f), Offset(cx - w * 0.08f, cy + h * 0.12f), strokeWidth = w * 0.04f); drawLine(Color.Black, Offset(cx - w * 0.08f, cy + h * 0.12f), Offset(cx + w * 0.06f, cy + h * 0.20f), strokeWidth = w * 0.04f); drawLine(Color.Black, Offset(cx + w * 0.06f, cy + h * 0.20f), Offset(cx + w * 0.22f, cy + h * 0.12f), strokeWidth = w * 0.04f)
                     }
                     "pedestrian" -> {
                         drawCircle(Color.Black, w * 0.09f, Offset(cx, cy - h * 0.24f))
@@ -1258,6 +1434,190 @@ fun SignDrawing(key: String, modifier: Modifier = Modifier) {
                 drawCircle(yellow, w * 0.45f, Offset(cx, cy))
                 text("?", cx, cy + h * 0.15f, w * 0.4f, Color.Black)
             }
+        }
+    }
+}
+
+// ---------- Mascot & drawn icons (no emojis) ----------
+@Composable
+fun Mascot(variant: Int, gray: Boolean, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        fun c(color: Color): Color = if (!gray) color else {
+            val g = (color.red * 0.35f + color.green * 0.45f + color.blue * 0.2f)
+            Color(g, g, g, color.alpha)
+        }
+        val skin = c(Color(0xFFF2B183))
+        val skinDark = c(Color(0xFFDE9666))
+        val hair = c(Color(0xFF2B2118))
+        val shirt = c(when (variant) { 0 -> Color(0xFF12325E); 1 -> Color(0xFF0B1F3A); else -> Color(0xFFB33A2B) })
+        val accent = c(Color(0xFFFFC53D))
+        val cx = w / 2f
+        // torso / shoulders
+        val torso = Path().apply {
+            moveTo(cx - w * 0.42f, h)
+            cubicTo(cx - w * 0.42f, h * 0.72f, cx - w * 0.30f, h * 0.62f, cx - w * 0.16f, h * 0.58f)
+            lineTo(cx + w * 0.16f, h * 0.58f)
+            cubicTo(cx + w * 0.30f, h * 0.62f, cx + w * 0.42f, h * 0.72f, cx + w * 0.42f, h)
+            close()
+        }
+        drawPath(torso, shirt)
+        // collar V
+        val collar = Path().apply {
+            moveTo(cx - w * 0.13f, h * 0.58f); lineTo(cx, h * 0.76f); lineTo(cx + w * 0.13f, h * 0.58f); close()
+        }
+        drawPath(collar, c(Color.White))
+        if (variant == 0) { // officer vest stripes
+            drawLine(accent, Offset(cx - w * 0.30f, h * 0.86f), Offset(cx + w * 0.30f, h * 0.86f), strokeWidth = w * 0.05f)
+        } else { // chest stripe
+            drawLine(c(Color.White), Offset(cx - w * 0.26f, h * 0.84f), Offset(cx - w * 0.10f, h * 0.84f), strokeWidth = w * 0.045f)
+        }
+        // crossed arms
+        drawLine(skinDark, Offset(cx - w * 0.34f, h * 0.97f), Offset(cx + w * 0.18f, h * 0.84f),
+            strokeWidth = w * 0.13f, cap = StrokeCap.Round)
+        drawLine(skin, Offset(cx + w * 0.34f, h * 0.97f), Offset(cx - w * 0.18f, h * 0.84f),
+            strokeWidth = w * 0.13f, cap = StrokeCap.Round)
+        // neck + ears + head
+        drawRect(skinDark, Offset(cx - w * 0.09f, h * 0.46f), Size(w * 0.18f, h * 0.16f))
+        drawCircle(skin, w * 0.055f, Offset(cx - w * 0.235f, h * 0.34f))
+        drawCircle(skin, w * 0.055f, Offset(cx + w * 0.235f, h * 0.34f))
+        drawCircle(skin, w * 0.24f, Offset(cx, h * 0.32f))
+        // jaw shading
+        drawArc(skinDark.copy(alpha = 0.35f), 20f, 140f, false,
+            topLeft = Offset(cx - w * 0.24f, h * 0.32f - w * 0.24f), size = Size(w * 0.48f, w * 0.48f),
+            style = Stroke(width = w * 0.03f))
+        if (variant == 0) {
+            // officer cap
+            drawArc(shirt, 180f, 180f, true,
+                topLeft = Offset(cx - w * 0.26f, h * 0.02f), size = Size(w * 0.52f, h * 0.30f))
+            drawRoundRect(shirt, Offset(cx - w * 0.30f, h * 0.155f), Size(w * 0.60f, h * 0.055f),
+                androidx.compose.ui.geometry.CornerRadius(w * 0.03f))
+            drawCircle(accent, w * 0.045f, Offset(cx, h * 0.10f))
+        } else {
+            // hair sweep
+            val hairPath = Path().apply {
+                moveTo(cx - w * 0.24f, h * 0.30f)
+                cubicTo(cx - w * 0.26f, h * 0.08f, cx - w * 0.05f, h * 0.02f, cx + w * 0.10f, h * 0.06f)
+                cubicTo(cx + w * 0.24f, h * 0.09f, cx + w * 0.25f, h * 0.20f, cx + w * 0.23f, h * 0.28f)
+                cubicTo(cx + w * 0.12f, h * 0.17f, cx - w * 0.08f, h * 0.15f, cx - w * 0.24f, h * 0.30f)
+                close()
+            }
+            drawPath(hairPath, hair)
+        }
+        // face: eyes, brows, nose, smile
+        val ink = c(Color(0xFF241A12))
+        drawCircle(ink, w * 0.028f, Offset(cx - w * 0.09f, h * 0.33f))
+        drawCircle(ink, w * 0.028f, Offset(cx + w * 0.09f, h * 0.33f))
+        drawLine(ink, Offset(cx - w * 0.14f, h * 0.275f), Offset(cx - w * 0.045f, h * 0.265f),
+            strokeWidth = w * 0.022f, cap = StrokeCap.Round)
+        drawLine(ink, Offset(cx + w * 0.045f, h * 0.265f), Offset(cx + w * 0.14f, h * 0.275f),
+            strokeWidth = w * 0.022f, cap = StrokeCap.Round)
+        drawLine(skinDark, Offset(cx, h * 0.35f), Offset(cx - w * 0.02f, h * 0.41f),
+            strokeWidth = w * 0.02f, cap = StrokeCap.Round)
+        drawArc(ink, 15f, 150f, false,
+            topLeft = Offset(cx - w * 0.10f, h * 0.36f), size = Size(w * 0.20f, h * 0.14f),
+            style = Stroke(width = w * 0.028f, cap = StrokeCap.Round))
+    }
+}
+
+@Composable
+fun AppIcon(key: String, color: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val w = size.width; val h = size.height
+        fun x(v: Float) = v / 24f * w
+        fun y(v: Float) = v / 24f * h
+        val sw = w * 0.085f
+        fun line(x1: Float, y1: Float, x2: Float, y2: Float, c: Color = color, width: Float = sw) =
+            drawLine(c, Offset(x(x1), y(y1)), Offset(x(x2), y(y2)), strokeWidth = width, cap = StrokeCap.Round)
+        fun circle(cx: Float, cy: Float, r: Float, c: Color = color, fill: Boolean = false) =
+            if (fill) drawCircle(c, x(r), Offset(x(cx), y(cy)))
+            else drawCircle(c, x(r), Offset(x(cx), y(cy)), style = Stroke(width = sw))
+        fun rect(x1: Float, y1: Float, x2: Float, y2: Float, c: Color = color, fill: Boolean = false) =
+            if (fill) drawRoundRect(c, Offset(x(x1), y(y1)), Size(x(x2 - x1), y(y2 - y1)),
+                androidx.compose.ui.geometry.CornerRadius(x(2f)))
+            else drawRoundRect(c, Offset(x(x1), y(y1)), Size(x(x2 - x1), y(y2 - y1)),
+                androidx.compose.ui.geometry.CornerRadius(x(2f)), style = Stroke(width = sw))
+        fun path(points: List<Pair<Float, Float>>, c: Color = color, fill: Boolean = false, close: Boolean = true) {
+            val p = Path().apply {
+                moveTo(x(points[0].first), y(points[0].second))
+                points.drop(1).forEach { lineTo(x(it.first), y(it.second)) }
+                if (close) close()
+            }
+            if (fill) drawPath(p, c) else drawPath(p, c, style = Stroke(width = sw, cap = StrokeCap.Round))
+        }
+        when (key) {
+            "menu" -> { line(4f, 7f, 20f, 7f); line(4f, 12f, 20f, 12f); line(4f, 17f, 20f, 17f) }
+            "close" -> { line(6f, 6f, 18f, 18f); line(18f, 6f, 6f, 18f) }
+            "home" -> { path(listOf(4f to 11f, 12f to 4f, 20f to 11f), close = false); path(listOf(6f to 10f, 6f to 20f, 18f to 20f, 18f to 10f), close = false); rect(10f, 14f, 14f, 20f) }
+            "target" -> { circle(12f, 12f, 9f); circle(12f, 12f, 5f); circle(12f, 12f, 1.6f, fill = true) }
+            "chart" -> { line(4f, 20f, 20f, 20f); line(7f, 20f, 7f, 13f); line(12f, 20f, 12f, 8f); line(17f, 20f, 17f, 11f) }
+            "calendar" -> { rect(4f, 6f, 20f, 20f); line(4f, 10f, 20f, 10f); line(8f, 4f, 8f, 8f); line(16f, 4f, 16f, 8f); circle(12f, 15f, 1.6f, fill = true) }
+            "flag" -> { line(6f, 21f, 6f, 4f); path(listOf(6f to 5f, 18f to 8f, 6f to 12f), fill = true) }
+            "brain" -> { circle(9f, 9f, 5f); circle(15f, 9f, 5f); circle(9f, 15f, 5f); circle(15f, 15f, 5f) }
+            "stop" -> {
+                val pts = (0 until 8).map {
+                    val a = Math.toRadians(22.5 + it * 45)
+                    (12f + 8.5f * kotlin.math.cos(a).toFloat()) to (12f + 8.5f * kotlin.math.sin(a).toFloat())
+                }
+                path(pts, c = Color(0xFFC1272D), fill = true)
+                line(8.5f, 12f, 15.5f, 12f, c = Color.White, width = sw * 1.4f)
+            }
+            "wrench" -> { circle(8f, 8f, 4.5f); line(11f, 11f, 19f, 19f, width = sw * 1.5f) }
+            "bookmark" -> { path(listOf(7f to 4f, 17f to 4f, 17f to 20f, 12f to 16f, 7f to 20f)) }
+            "star" -> {
+                val pts = (0 until 10).map {
+                    val a = Math.toRadians(-90.0 + it * 36)
+                    val r = if (it % 2 == 0) 9f else 3.8f
+                    (12f + r * kotlin.math.cos(a).toFloat()) to (12f + r * kotlin.math.sin(a).toFloat())
+                }
+                path(pts, fill = true)
+            }
+            "dice" -> {
+                rect(3f, 8f, 15f, 20f); circle(6.5f, 11.5f, 1.3f, fill = true); circle(11.5f, 16.5f, 1.3f, fill = true); circle(9f, 14f, 1.3f, fill = true)
+                rect(10f, 3f, 21f, 14f); circle(15.5f, 8.5f, 1.3f, fill = true)
+            }
+            "timer" -> { circle(12f, 13.5f, 8f); line(12f, 13.5f, 12f, 8.5f); line(12f, 13.5f, 16f, 15.5f); line(9f, 3f, 15f, 3f); line(12f, 3f, 12f, 5.5f) }
+            "flame" -> {
+                val p = Path().apply {
+                    moveTo(x(12f), y(3f))
+                    cubicTo(x(16f), y(8f), x(18.5f), y(11f), x(18.5f), y(15f))
+                    cubicTo(x(18.5f), y(19f), x(15.5f), y(21.5f), x(12f), y(21.5f))
+                    cubicTo(x(8.5f), y(21.5f), x(5.5f), y(19f), x(5.5f), y(15f))
+                    cubicTo(x(5.5f), y(11f), x(8f), y(8f), x(12f), y(3f))
+                    close()
+                }
+                drawPath(p, color)
+            }
+            "check" -> { path(listOf(4.5f to 12.5f, 9.5f to 17.5f, 19.5f to 6.5f), close = false) }
+            "lock" -> { rect(6f, 11f, 18f, 20f); drawArc(color, 180f, 180f, false, topLeft = Offset(x(8.5f), y(4f)), size = Size(x(7f), y(9f)), style = Stroke(width = sw)); circle(12f, 15.5f, 1.6f, fill = true) }
+            "moon" -> {
+                val p = Path().apply {
+                    moveTo(x(19f), y(15f))
+                    cubicTo(x(15f), y(19f), x(7f), y(18f), x(5f), y(13f))
+                    cubicTo(x(3.5f), y(8f), x(7f), y(4.5f), x(11f), y(4f))
+                    cubicTo(x(8.5f), y(8f), x(10f), y(13f), x(14f), y(14.5f))
+                    cubicTo(x(16f), y(15.2f), x(18f), y(15.2f), x(19f), y(15f))
+                    close()
+                }
+                drawPath(p, color)
+            }
+            "shield" -> { path(listOf(12f to 3f, 19f to 6f, 19f to 12f, 12f to 21f, 5f to 12f, 5f to 6f)); path(listOf(9f to 12f, 11.2f to 14.2f, 15f to 9.8f), close = false) }
+            "ban" -> { circle(12f, 12f, 9f); line(6f, 6f, 18f, 18f) }
+            "doc" -> { rect(6f, 3f, 18f, 21f); line(9f, 8f, 15f, 8f); line(9f, 12f, 15f, 12f); line(9f, 16f, 13f, 16f) }
+            "id" -> { rect(3f, 6f, 21f, 18f); circle(8f, 11f, 2.2f); path(listOf(5f to 16.5f, 8f to 14f, 11f to 16.5f), close = false); line(14f, 10f, 18f, 10f); line(14f, 14f, 18f, 14f) }
+            "yield" -> { path(listOf(12f to 20f, 4f to 6f, 20f to 6f), c = Color(0xFFC1272D)); path(listOf(12f to 16.5f, 7.5f to 8.5f, 16.5f to 8.5f)) }
+            "lanes" -> { line(7f, 3f, 5f, 21f); line(17f, 3f, 19f, 21f); line(12f, 4f, 12f, 8f); line(12f, 11f, 12f, 15f); line(12f, 18f, 12f, 21f) }
+            "speed" -> { rect(6f, 3f, 18f, 21f); line(9f, 8f, 15f, 8f); circle(12f, 15f, 2.6f) }
+            "bike" -> { circle(6.5f, 16f, 3.5f); circle(17.5f, 16f, 3.5f); path(listOf(6.5f to 16f, 10f to 9f, 15f to 9f, 17.5f to 16f, 10.5f to 16f, 12f to 9f), close = false); line(9f, 7f, 11f, 7f) }
+            "crash" -> {
+                val pts = (0 until 12).map {
+                    val a = Math.toRadians(it * 30.0)
+                    val r = if (it % 2 == 0) 9f else 4.5f
+                    (12f + r * kotlin.math.cos(a).toFloat()) to (12f + r * kotlin.math.sin(a).toFloat())
+                }
+                path(pts)
+            }
+            else -> { circle(12f, 12f, 8f); circle(12f, 12f, 1.8f, fill = true) }
         }
     }
 }
