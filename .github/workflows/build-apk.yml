@@ -1,0 +1,30 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.13"
+      - name: Build release APK (unsigned; signed locally with permanent key)
+        run: gradle assembleRelease --console=plain
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release-unsigned.apk DrivePrepDMVQuest-unsigned.apk
+          gh release create "apk-${{ github.run_number }}" DrivePrepDMVQuest-unsigned.apk --title "Drive Prep DMV Quest build ${{ github.run_number }}" --notes "Unsigned build; final APK is signed locally with the permanent Drive Prep key."
