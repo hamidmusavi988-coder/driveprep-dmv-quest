@@ -746,7 +746,7 @@ fun QuizScreen(
     val celebrate = remember { Animatable(0f) }
     val shake = remember { Animatable(0f) }
     LaunchedEffect(revealed, index) {
-        if (revealed && chosen == item.correctIndex) {
+        if (revealed && chosen == items.getOrNull(index)?.correctIndex) {
             celebrate.snapTo(0f)
             celebrate.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
         } else if (revealed) {
