@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.items as gridItems
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.StrokeCap
@@ -763,7 +762,7 @@ fun TestsGridScreen(store: Store, card: Color, text: Color, muted: Color, start:
                 Spacer(Modifier.height(6.dp))
             }
         }
-        items((1..37).toList()) { n ->
+        gridItems((1..37).toList()) { n ->
             val score = store.testScores[n]
             val locked = n > unlocked
             val current = n == unlocked && score == null
