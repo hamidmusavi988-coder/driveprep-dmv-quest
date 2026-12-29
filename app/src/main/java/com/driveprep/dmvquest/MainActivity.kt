@@ -7,6 +7,9 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import android.provider.Settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,7 +33,9 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,15 +49,19 @@ val Navy = Color(0xFF0B1F3A)
 val Navy2 = Color(0xFF12325E)
 val Gold = Color(0xFFFFC53D)
 val Teal = Color(0xFF0E7C7B)
-val Cream = Color(0xFFF7F3EA)
+val Cream = Color(0xFFF6F3EC)
 val Ink = Color(0xFF16233A)
 val Muted = Color(0xFF6B7686)
 val Good = Color(0xFF2E9E5B)
 val Bad = Color(0xFFD64545)
 val CardLight = Color(0xFFFFFFFF)
+val HairlineLight = Color(0xFFE4DECF)
 val DarkBg = Color(0xFF0A1626)
-val DarkCard = Color(0xFF14263F)
+val DarkCard = Color(0xFF12233C)
 val DarkText = Color(0xFFF2EFE6)
+val HairlineDark = Color(0xFF243A5C)
+// Tabular figures for metrics, timers and scores
+val Tnum = TextStyle(fontFeatureSettings = "tnum")
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -207,14 +216,34 @@ fun App() {
     val text = if (dark) DarkText else Ink
     val muted = if (dark) Color(0xFF9FB0C6) else Muted
 
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+    val scheme = if (dark) darkColorScheme(
+        primary = Gold, onPrimary = Navy, background = DarkBg, surface = DarkCard,
+        onSurface = DarkText, onSurfaceVariant = muted, outline = HairlineDark
+    ) else lightColorScheme(
+        primary = Gold, onPrimary = Navy, background = Cream, surface = CardLight,
+        onSurface = Ink, onSurfaceVariant = muted, outline = HairlineLight
+    )
+    val type = Typography(
+        bodyLarge = TextStyle(fontSize = 16.sp, lineHeight = 25.sp),
+        bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 23.sp),
+        titleLarge = TextStyle(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
+        titleMedium = TextStyle(fontSize = 17.sp, lineHeight = 23.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp),
+        labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold)
+    )
+    val reducedMotion = remember {
+        try { Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+        catch (_: Exception) { false }
+    }
+    val screenKey = when { !store.onboarded -> "onboard"; session != null -> "quiz"; result != null -> "result"; else -> "tab$tab" }
+    MaterialTheme(colorScheme = scheme, typography = type) {
         Surface(modifier = Modifier.fillMaxSize(), color = bg) {
+          Crossfade(targetState = screenKey, animationSpec = tween(if (reducedMotion) 0 else 190), label = "screen") { key ->
             when {
-                !store.onboarded -> Onboarding(store) { tick++ }
-                session != null -> QuizScreen(store, session!!, card, text, muted,
+                key == "onboard" -> Onboarding(store) { tick++ }
+                key == "quiz" && session != null -> QuizScreen(store, session!!, card, text, muted,
                     onExit = { session = null; tick++ },
                     onFinish = { r -> result = r; session = null; tick++ })
-                result != null -> ResultsScreen(store, result!!, card, text, muted,
+                key == "result" && result != null -> ResultsScreen(store, result!!, card, text, muted,
                     onHome = { result = null; tab = 0; tick++ },
                     onRetryMistakes = {
                         val wrong = result!!.answers.filter { it.chosen != it.item.correctIndex }.map { it.item.q }
@@ -234,6 +263,7 @@ fun App() {
                     }
                 }
             }
+          }
             // keep tick referenced so state changes recompose
             if (tick < -1) Text("")
         }
@@ -243,19 +273,27 @@ fun App() {
 @Composable
 fun BottomBar(tab: Int, card: Color, text: Color, onTab: (Int) -> Unit) {
     val items = listOf("🏠" to "Home", "🎯" to "Practice", "📊" to "Progress")
-    Row(
-        modifier = Modifier.fillMaxWidth().background(card).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly
-    ) {
-        items.forEachIndexed { i, (emoji, label) ->
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clip(RoundedCornerShape(14.dp))
-                    .background(if (tab == i) Gold.copy(alpha = 0.25f) else Color.Transparent)
-                    .clickable { onTab(i) }.padding(horizontal = 22.dp, vertical = 6.dp)
-            ) {
-                Text(emoji, fontSize = 20.sp)
-                Text(label, fontSize = 12.sp, color = text, fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
+    Column(modifier = Modifier.fillMaxWidth().background(card)) {
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Row(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
+            horizontalArrangement = Arrangement.SpaceEvenly
+        ) {
+            items.forEachIndexed { i, (emoji, label) ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(1f).heightIn(min = 56.dp)
+                        .clickable { onTab(i) }.padding(vertical = 6.dp)
+                ) {
+                    Box(
+                        Modifier.width(28.dp).height(3.dp).clip(RoundedCornerShape(2.dp))
+                            .background(if (tab == i) Gold else Color.Transparent)
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(emoji, fontSize = 19.sp)
+                    Text(label, fontSize = 12.sp, color = if (tab == i) text else text.copy(alpha = 0.6f),
+                        fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
+                }
             }
         }
     }
@@ -267,7 +305,7 @@ fun Onboarding(store: Store, onDone: () -> Unit) {
     var goal by remember { mutableStateOf(store.goal) }
     var daily by remember { mutableIntStateOf(store.dailyGoal) }
     Column(
-        modifier = Modifier.fillMaxSize().background(Navy).padding(28.dp),
+        modifier = Modifier.fillMaxSize().background(Navy).statusBarsPadding().navigationBarsPadding().padding(horizontal = 28.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text("🚗", fontSize = 56.sp)
@@ -276,7 +314,7 @@ fun Onboarding(store: Store, onDone: () -> Unit) {
         Spacer(Modifier.height(14.dp))
         Text(
             "${QUESTIONS.size} advanced questions from the California Driver's Handbook — exam simulator, sign lab, adaptive practice and a mistake garage that fixes your weak spots.",
-            color = Color(0xFFC9D6EA), fontSize = 16.sp, lineHeight = 23.sp
+            color = Color(0xFFC9D6EA), fontSize = 16.sp, lineHeight = 25.sp
         )
         Spacer(Modifier.height(28.dp))
         if (step == 0) {
@@ -327,7 +365,7 @@ fun GoldButton(label: String, onClick: () -> Unit) {
 // ---------- Home ----------
 @Composable
 fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Column(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Navy).padding(20.dp)
@@ -347,15 +385,15 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
                 )
                 Spacer(Modifier.height(8.dp))
                 Row {
-                    Text("${store.xp} XP", color = Color(0xFFC9D6EA), fontSize = 13.sp)
+                    Text("${store.xp} XP", color = Color(0xFFC9D6EA), fontSize = 13.sp, style = Tnum)
                     Spacer(Modifier.weight(1f))
-                    Text("Daily goal ${min(store.todayCount, store.dailyGoal)}/${store.dailyGoal}", color = Color(0xFFC9D6EA), fontSize = 13.sp)
+                    Text("Daily goal ${min(store.todayCount, store.dailyGoal)}/${store.dailyGoal}", color = Color(0xFFC9D6EA), fontSize = 13.sp, style = Tnum)
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(
                     progress = { min(1f, store.todayCount.toFloat() / store.dailyGoal) },
                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(6.dp)),
-                    color = Teal, trackColor = Navy2
+                    color = Gold.copy(alpha = 0.65f), trackColor = Navy2
                 )
             }
         }
@@ -390,13 +428,13 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
             }
         }
         item {
-            ModeCard("🔧", "Mistake Garage", "${store.mistakes.size} questions waiting for repair — answer right twice to clear each", Color(0xFF8E5BD6), card, text, muted) {
+            ModeCard("🔧", "Mistake Garage", if (store.mistakes.isEmpty()) "All clear — no mistakes waiting. Missed questions land here for repair" else "${store.mistakes.size} questions waiting for repair — answer right twice to clear each", Color(0xFF8E5BD6), card, text, muted) {
                 val qs = QUESTIONS.filter { store.mistakes.contains(it.id) }.shuffled()
                 if (qs.isNotEmpty()) start(Session("Mistake Garage", Mode.PRACTICE, makeItems(qs.take(15)), "mistakes"))
             }
         }
         item {
-            ModeCard("🔖", "Bookmarks", "${store.bookmarks.size} saved questions", Color(0xFFE08A00), card, text, muted) {
+            ModeCard("🔖", "Bookmarks", if (store.bookmarks.isEmpty()) "Nothing saved yet — tap the tag on any question to save it here" else "${store.bookmarks.size} saved questions", Color(0xFFE08A00), card, text, muted) {
                 val qs = (QUESTIONS + signQuestions()).filter { store.bookmarks.contains(it.id) }.shuffled()
                 if (qs.isNotEmpty()) start(Session("Bookmarks", Mode.PRACTICE, makeItems(qs.take(15)), "bookmarks"))
             }
@@ -413,39 +451,48 @@ fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Ses
 @Composable
 fun StatMini(emoji: String, value: String, label: String, card: Color, text: Color, muted: Color, modifier: Modifier) {
     Column(
-        modifier = modifier.clip(RoundedCornerShape(18.dp)).background(card).padding(14.dp),
+        modifier = modifier.border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+            .background(card, RoundedCornerShape(16.dp)).padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(emoji, fontSize = 20.sp)
-        Text(value, color = text, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
-        Text(label, color = muted, fontSize = 12.sp)
+        Text(emoji, fontSize = 19.sp)
+        Spacer(Modifier.height(4.dp))
+        Text(value, color = text, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, style = Tnum, maxLines = 1)
+        Text(label, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 fun ModeCard(emoji: String, title: String, subtitle: String, accent: Color, card: Color, text: Color, muted: Color, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(card)
-            .clickable { onClick() }.padding(16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Box(
-            modifier = Modifier.size(52.dp).clip(RoundedCornerShape(16.dp)).background(accent.copy(alpha = 0.18f)),
-            contentAlignment = Alignment.Center
-        ) { Text(emoji, fontSize = 26.sp) }
-        Spacer(Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(title, color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-            Text(subtitle, color = muted, fontSize = 13.sp, lineHeight = 18.sp)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 72.dp)
+                .clickable { onClick() }.padding(vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                contentAlignment = Alignment.Center
+            ) { Text(emoji, fontSize = 24.sp) }
+            Spacer(Modifier.width(16.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(title, color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp,
+                    letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Text(subtitle, color = muted, fontSize = 14.sp, lineHeight = 20.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("›", color = muted, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
-        Text("›", color = muted, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
     }
 }
 
 // ---------- Practice tab ----------
 @Composable
 fun PracticeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Text("Practice by category", color = text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
             Text("${QUESTIONS.size} handbook questions • tap a category for a 12-question run", color = muted, fontSize = 14.sp)
@@ -473,11 +520,11 @@ fun PracticeScreen(store: Store, card: Color, text: Color, muted: Color, start: 
             val mastery = if (seen == 0) 0 else correct * 100 / seen
             val count = QUESTIONS.count { it.category == cat.name }
             Column(
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(card)
+                modifier = Modifier.fillMaxWidth()
                     .clickable {
                         val qs = QUESTIONS.filter { it.category == cat.name }.shuffled().take(12)
                         start(Session(cat.name, Mode.PRACTICE, makeItems(qs), "category"))
-                    }.padding(16.dp)
+                    }.padding(vertical = 14.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(cat.emoji, fontSize = 26.sp)
@@ -486,17 +533,19 @@ fun PracticeScreen(store: Store, card: Color, text: Color, muted: Color, start: 
                         Text(cat.name, color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                         Text(cat.tagline, color = muted, fontSize = 13.sp)
                     }
-                    Text("$count Q", color = muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text("$count Q", color = muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = Tnum)
                 }
                 Spacer(Modifier.height(10.dp))
                 LinearProgressIndicator(
                     progress = { mastery / 100f },
                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(5.dp)),
-                    color = if (mastery >= 80) Good else if (mastery >= 50) Gold else Teal,
+                    color = Gold,
                     trackColor = muted.copy(alpha = 0.2f)
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(if (seen == 0) "Not started yet" else "Mastery $mastery%  •  $correct/$seen correct", color = muted, fontSize = 12.sp)
+                Text(if (seen == 0) "Not started yet" else "Mastery $mastery%  •  $correct/$seen correct", color = muted, fontSize = 12.sp, style = Tnum)
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             }
         }
     }
@@ -577,14 +626,14 @@ fun QuizScreen(
         Column(modifier = Modifier.fillMaxWidth().background(Navy).padding(horizontal = 20.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("✕", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { onExit() }.padding(end = 14.dp))
+                    modifier = Modifier.size(48.dp).clickable { onExit() }.padding(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(session.title, color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     Text("Question ${index + 1} of ${items.size}  •  ${q.category}", color = Color(0xFFC9D6EA), fontSize = 12.sp)
                 }
                 if (isExam) {
                     val m = secondsLeft / 60; val s = secondsLeft % 60
-                    Text("⏱ %d:%02d".format(m, s), color = if (secondsLeft < 300) Bad else Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("⏱ %d:%02d".format(m, s), color = if (secondsLeft < 300) Bad else Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp, style = Tnum)
                 } else {
                     Text("🔥 $streak", color = Gold, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 }
@@ -599,8 +648,8 @@ fun QuizScreen(
 
         // Scrollable question area, pinned footer below
         Column(
-            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 DifficultyPill(q.difficulty)
@@ -609,7 +658,7 @@ fun QuizScreen(
                 Spacer(Modifier.weight(1f))
                 val marked = store.bookmarks.contains(q.id)
                 Text(if (marked) "🔖" else "🏷️", fontSize = 20.sp,
-                    modifier = Modifier.clickable {
+                    modifier = Modifier.size(48.dp).clickable {
                         if (marked) store.bookmarks.remove(q.id) else store.bookmarks.add(q.id)
                         store.save(); bookmarkTick++
                     })
@@ -622,7 +671,7 @@ fun QuizScreen(
                 }
             }
 
-            Text(q.text, color = text, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 27.sp)
+            Text(q.text, color = text, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, letterSpacing = (-0.3).sp)
 
             if (!isExam && !revealed) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -645,11 +694,11 @@ fun QuizScreen(
                         revealed && isCorrect -> Good
                         revealed && isChosen && !isCorrect -> Bad
                         isChosen -> Gold
-                        else -> muted.copy(alpha = 0.25f)
+                        else -> MaterialTheme.colorScheme.outline
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(bg)
-                            .border(2.dp, border, RoundedCornerShape(16.dp))
+                            .border(if (isChosen || revealed) 2.dp else 1.dp, border, RoundedCornerShape(16.dp))
                             .clickable(enabled = !revealed) {
                                 if (isExam) examChoices[index] = i else chosen = i
                             }.padding(16.dp),
@@ -666,7 +715,7 @@ fun QuizScreen(
                             )
                         }
                         Spacer(Modifier.width(12.dp))
-                        Text(option, color = text, fontSize = 16.sp, lineHeight = 22.sp, modifier = Modifier.weight(1f))
+                        Text(option, color = text, fontSize = 16.sp, lineHeight = 24.sp, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -694,14 +743,16 @@ fun QuizScreen(
                 ) {
                     Text(if (ok) "✅ Correct!" else "❌ Not quite", color = text, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
                     Spacer(Modifier.height(6.dp))
-                    Text(q.explanation, color = text, fontSize = 15.sp, lineHeight = 21.sp)
+                    Text(q.explanation, color = text, fontSize = 15.sp, lineHeight = 23.sp)
                 }
             }
             Spacer(Modifier.height(4.dp))
         }
 
         // Pinned footer
-        Column(modifier = Modifier.fillMaxWidth().background(card).padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().background(card)) {
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp, vertical = 16.dp)) {
             if (isExam) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (index > 0) {
@@ -748,19 +799,20 @@ fun QuizScreen(
                     }
                 }
             }
+            }
         }
     }
 }
 
 @Composable
 fun DifficultyPill(d: Int) {
-    val (label, color) = when (d) {
-        1 -> "● Easy" to Good
-        2 -> "● Medium" to Color(0xFFE08A00)
-        else -> "● Scenario" to Bad
-    }
-    Box(modifier = Modifier.clip(RoundedCornerShape(20.dp)).background(color.copy(alpha = 0.16f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    val label = when (d) { 1 -> "Easy"; 2 -> "Medium"; else -> "Scenario" }
+    Box(
+        modifier = Modifier.clip(RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    ) {
+        Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -769,8 +821,8 @@ fun ConfidenceChip(label: String, selected: Boolean, card: Color, text: Color, o
     Box(
         modifier = Modifier.clip(RoundedCornerShape(20.dp))
             .background(if (selected) Gold.copy(alpha = 0.35f) else card)
-            .border(1.5.dp, if (selected) Gold else Color.Transparent, RoundedCornerShape(20.dp))
-            .clickable { onClick() }.padding(horizontal = 14.dp, vertical = 8.dp)
+            .border(1.5.dp, if (selected) Gold else MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+            .clickable { onClick() }.padding(horizontal = 16.dp, vertical = 12.dp)
     ) { Text(label, color = text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold) }
 }
 
@@ -778,7 +830,8 @@ fun ConfidenceChip(label: String, selected: Boolean, card: Color, text: Color, o
 fun SmallAction(label: String, enabled: Boolean, card: Color, text: Color, onClick: () -> Unit) {
     Box(
         modifier = Modifier.clip(RoundedCornerShape(14.dp)).background(card)
-            .clickable(enabled = enabled) { onClick() }.padding(horizontal = 16.dp, vertical = 10.dp)
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+            .clickable(enabled = enabled) { onClick() }.padding(horizontal = 16.dp, vertical = 13.dp)
     ) { Text(label, color = if (enabled) text else text.copy(alpha = 0.35f), fontWeight = FontWeight.SemiBold, fontSize = 14.sp) }
 }
 
@@ -798,7 +851,7 @@ fun ResultsScreen(
     val sureTotal = result.answers.count { it.sure }
     var showReview by remember { mutableStateOf(false) }
 
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Column(
                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(Navy).padding(24.dp),
@@ -824,8 +877,8 @@ fun ResultsScreen(
                             style = Stroke(width = 26f))
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("$pct%", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
-                        Text("$correct / $total", color = Color(0xFFC9D6EA), fontSize = 15.sp)
+                        Text("$pct%", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold, style = Tnum)
+                        Text("$correct / $total", color = Color(0xFFC9D6EA), fontSize = 15.sp, style = Tnum)
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -845,7 +898,7 @@ fun ResultsScreen(
         }
         if (!isExam && sureTotal > 0) {
             item {
-                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).padding(16.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text("Confidence check", color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Text(
                         "When you said \"I'm sure\" you were right $sureRight of $sureTotal times. " +
@@ -856,14 +909,14 @@ fun ResultsScreen(
             }
         }
         item {
-            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).padding(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 Text("By category", color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Spacer(Modifier.height(10.dp))
                 result.answers.groupBy { it.item.q.category }.entries.sortedBy { it.key }.forEach { (cat, list) ->
                     val c = list.count { it.chosen == it.item.correctIndex }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
                         Text(cat, color = text, fontSize = 14.sp, modifier = Modifier.weight(1f))
-                        Text("$c/${list.size}", color = muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("$c/${list.size}", color = muted, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = Tnum)
                     }
                     LinearProgressIndicator(
                         progress = { if (list.isEmpty()) 0f else c.toFloat() / list.size },
@@ -889,7 +942,7 @@ fun ResultsScreen(
             }
             if (showReview) {
                 items(wrong) { a ->
-                    Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).padding(16.dp)) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                         if (a.item.q.sign != null) {
                             Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                 SignDrawing(a.item.q.sign, Modifier.size(90.dp))
@@ -914,7 +967,7 @@ fun ResultsScreen(
 @Composable
 fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: () -> Unit) {
     var confirmReset by remember { mutableStateOf(false) }
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item {
             Text("Your progress", color = text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
             Text("Level ${store.level()}  •  ${store.xp} XP  •  🔥 ${store.dayStreak} day streak", color = muted, fontSize = 14.sp)
@@ -928,7 +981,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
         }
         if (store.examHistory.isNotEmpty()) {
             item {
-                Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).padding(16.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Text("Exam history (out of 36, pass = 30)", color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -937,7 +990,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
                                 modifier = Modifier.clip(RoundedCornerShape(12.dp))
                                     .background(if (score >= 30) Good.copy(alpha = 0.2f) else Bad.copy(alpha = 0.2f))
                                     .padding(horizontal = 10.dp, vertical = 8.dp)
-                            ) { Text("$score", color = text, fontWeight = FontWeight.Bold) }
+                            ) { Text("$score", color = text, fontWeight = FontWeight.Bold, style = Tnum) }
                         }
                     }
                 }
@@ -947,7 +1000,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
         items(CATEGORIES) { cat ->
             val (seen, correct) = store.categoryMastery(cat.name)
             val mastery = if (seen == 0) 0 else correct * 100 / seen
-            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(card).padding(14.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 Row {
                     Text(cat.emoji + "  " + cat.name, color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text(if (seen == 0) "—" else "$mastery%", color = muted, fontWeight = FontWeight.Bold)
@@ -956,9 +1009,11 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
                 LinearProgressIndicator(
                     progress = { mastery / 100f },
                     modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(5.dp)),
-                    color = if (mastery >= 80) Good else if (mastery >= 50) Gold else Teal,
+                    color = Gold,
                     trackColor = muted.copy(alpha = 0.2f)
                 )
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
             }
         }
         item { Text("Achievements", color = text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) }
@@ -979,7 +1034,8 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
                         row.forEach { (emoji, label, unlocked) ->
                             Column(
                                 modifier = Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                                    .background(if (unlocked) Gold.copy(alpha = 0.25f) else card).padding(12.dp),
+                                    .background(if (unlocked) Gold.copy(alpha = 0.22f) else Color.Transparent)
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)).padding(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(if (unlocked) emoji else "🔒", fontSize = 24.sp)
@@ -992,7 +1048,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
         }
         item { Text("Settings", color = text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold) }
         item {
-            Column(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(card).padding(16.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("🌙 Dark mode", color = text, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
                     Switch(checked = store.dark, onCheckedChange = { store.dark = it; store.save(); refresh() })
@@ -1031,7 +1087,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             }
         }
         item {
-            Text("Drive Prep DMV Quest v1.0.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            Text("Drive Prep DMV Quest v1.1.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
                 color = muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
