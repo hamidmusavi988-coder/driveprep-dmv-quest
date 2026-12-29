@@ -8,6 +8,10 @@ import android.os.Vibrator
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.core.tween
 import android.provider.Settings
 import androidx.compose.foundation.Canvas
@@ -275,13 +279,12 @@ fun App() {
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             TopBar(
-                                title = when (tab) { 0 -> "Tests"; 1 -> "Practice"; else -> "Progress" },
+                                title = if (tab == 0) "Tests" else "Progress",
                                 card = card, text = text
                             ) { scope.launch { drawerState.open() } }
                             Box(modifier = Modifier.weight(1f)) {
                                 when (tab) {
                                     0 -> HomeScreen(store, card, text, muted) { s -> session = s }
-                                    1 -> PracticeScreen(store, card, text, muted) { s -> session = s }
                                     else -> StatsScreen(store, card, text, muted) { tick++ }
                                 }
                             }
@@ -299,7 +302,7 @@ fun App() {
 
 @Composable
 fun BottomBar(tab: Int, card: Color, text: Color, onTab: (Int) -> Unit) {
-    val items = listOf("home" to "Tests", "target" to "Practice", "chart" to "Progress")
+    val items = listOf("home" to "Tests", "chart" to "Progress")
     Column(modifier = Modifier.fillMaxWidth().background(card)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(
@@ -317,7 +320,7 @@ fun BottomBar(tab: Int, card: Color, text: Color, onTab: (Int) -> Unit) {
                             .background(if (tab == i) Gold else Color.Transparent)
                     )
                     Spacer(Modifier.height(4.dp))
-                    AppIcon(emoji, if (tab == i) Navy else text.copy(alpha = 0.55f), Modifier.size(24.dp))
+                    AppIcon(emoji, if (tab == i) Gold else text.copy(alpha = 0.55f), Modifier.size(24.dp))
                     Text(label, fontSize = 12.sp, color = if (tab == i) text else text.copy(alpha = 0.6f),
                         fontWeight = if (tab == i) FontWeight.Bold else FontWeight.Normal)
                 }
@@ -441,8 +444,23 @@ fun AppDrawer(
             if (qs.isNotEmpty()) start(Session("Bookmarks", Mode.PRACTICE, makeItems(qs.take(15)), "bookmarks"))
             else goTab(0)
         }
-        DrawerRow("target", "Practice by Category", text) { goTab(1) }
-        DrawerRow("chart", "Progress", text) { goTab(2) }
+        DrawerRow("calendar", "Daily Challenge", text) {
+            val qs = QUESTIONS.shuffled(Random(LocalDate.now().toEpochDay())).take(10)
+            start(Session("Daily Challenge", Mode.PRACTICE, makeItems(qs), "daily"))
+        }
+        DrawerRow("brain", "Adaptive Practice", text) {
+            start(Session("Adaptive Practice", Mode.PRACTICE, makeItems(adaptiveQuestions(store, 12)), "adaptive"))
+        }
+        DrawerRow("stop", "Sign Lab", text) {
+            start(Session("Sign Lab", Mode.PRACTICE, makeItems(signQuestions().shuffled()), "signs"))
+        }
+        DrawerRow("dice", "Random Test", text) {
+            start(Session("Random Test", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(15)), "random"))
+        }
+        DrawerRow("timer", "Timer Exam (36 questions)", text) {
+            start(Session("Exam Simulator", Mode.EXAM, makeItems(QUESTIONS.shuffled().take(36)), "exam"))
+        }
+        DrawerRow("chart", "Progress", text) { goTab(1) }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
@@ -453,7 +471,7 @@ fun AppDrawer(
             Text("Dark mode", color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Switch(checked = store.dark, onCheckedChange = { store.dark = it; store.save(); refresh() })
         }
-        DrawerRow("shield", "Privacy — everything stays on this phone", text) { goTab(2) }
+        DrawerRow("shield", "Privacy — everything stays on this phone", text) { goTab(1) }
         DrawerRow("ban", "No ads", text) { goTab(0) }
         Spacer(Modifier.height(16.dp))
         Text(
@@ -480,117 +498,168 @@ fun DrawerRow(icon: String, label: String, text: Color, onClick: () -> Unit) {
 @Composable
 fun HomeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
     val unlocked = store.unlockedTests()
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 78.dp),
+    val green = Color(0xFF58CC02)
+    val greenDark = Color(0xFF46A302)
+    val offsets = listOf(0f, 0.16f, 0.28f, 0.16f, 0f, -0.16f, -0.28f, -0.16f)
+    val units = listOf(
+        "Unit 1" to "Road basics & licensing",
+        "Unit 2" to "Signs, lanes & turns",
+        "Unit 3" to "Sharing the road safely",
+        "Unit 4" to "Final stretch — exam ready"
+    )
+    LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Drive Prep DMV Quest", color = text, fontSize = 22.sp,
-                            fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp)
-                        Text(store.goal + "  •  Level " + store.level() + "  •  " + store.xp + " XP",
-                            color = muted, fontSize = 14.sp, style = Tnum)
-                    }
-                    AppIcon("flame", Gold, Modifier.size(22.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("${store.dayStreak}", color = text, fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold, style = Tnum)
-                }
-                Spacer(Modifier.height(12.dp))
-                LinearProgressIndicator(
-                    progress = { store.levelProgress() },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(5.dp)),
-                    color = Gold, trackColor = muted.copy(alpha = 0.2f)
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Daily goal ${min(store.todayCount, store.dailyGoal)}/${store.dailyGoal} questions  •  " +
-                        "${store.testScores.size} of 37 tests finished",
-                    color = muted, fontSize = 13.sp, style = Tnum
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-        }
-        gridItems((1..37).toList()) { n ->
-            val score = store.testScores[n]
-            val locked = n > unlocked
-            val current = n == unlocked && score == null
-            Column(
-                modifier = Modifier.clip(RoundedCornerShape(20.dp))
-                    .background(card)
-                    .border(
-                        if (current) 2.dp else 1.dp,
-                        if (current) Gold else MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(20.dp)
-                    )
-                    .clickable(enabled = !locked) {
-                        val qs = QUESTIONS.shuffled(Random(n * 7919L)).take(15)
-                        start(Session("Test $n", Mode.PRACTICE, makeItems(qs), "test", testNumber = n))
-                    }
-                    .padding(vertical = 10.dp, horizontal = 4.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+        item {
+            // Duolingo-style stats strip
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(contentAlignment = Alignment.TopEnd) {
-                    Mascot(variant = n % 3, gray = locked, modifier = Modifier.size(54.dp))
-                    if (locked) AppIcon("lock", muted, Modifier.size(16.dp))
+                Mascot(variant = 1, gray = false, modifier = Modifier.size(44.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon("star", Gold, Modifier.size(22.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${store.xp} XP", color = text, fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp, style = Tnum)
                 }
-                Spacer(Modifier.height(4.dp))
-                Text("Test $n", color = if (locked) muted else text, fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold, style = Tnum)
-                Text(
-                    when { score != null -> "$score%"; current -> "Start"; locked -> "Locked"; else -> " " },
-                    color = if (score != null && score >= 80) Good else muted,
-                    fontSize = 12.sp, fontWeight = FontWeight.Bold, style = Tnum
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon("flame", if (store.dayStreak > 0) Color(0xFFFF9600) else muted, Modifier.size(22.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${store.dayStreak}", color = text, fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp, style = Tnum)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon("target", Color(0xFF1CB0F6), Modifier.size(22.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("${min(store.todayCount, store.dailyGoal)}/${store.dailyGoal}", color = text,
+                        fontWeight = FontWeight.ExtraBold, fontSize = 16.sp, style = Tnum)
+                }
+            }
+        }
+        for (unit in 0..3) {
+            val first = unit * 10 + 1
+            val last = min(37, first + 9)
+            item(key = "unit$unit") {
+                Column(
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
+                        .background(green).padding(horizontal = 20.dp, vertical = 16.dp)
+                ) {
+                    Text(units[unit].first.uppercase() + "  •  TESTS $first–$last",
+                        color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold, letterSpacing = 1.sp)
+                    Text(units[unit].second, color = Color.White, fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold)
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+            for (n in first..last) {
+                item(key = "test$n") {
+                    val score = store.testScores[n]
+                    val locked = n > unlocked
+                    val current = n == unlocked && score == null
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val shift = (maxWidth * offsets[(n - 1) % offsets.size])
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (current) {
+                                Mascot(variant = n % 3, gray = false, modifier = Modifier.size(72.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.offset(x = if (current) 0.dp else shift)
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(78.dp)
+                                        .clip(CircleShape)
+                                        .background(if (locked) muted.copy(alpha = 0.35f) else greenDark)
+                                        .clickable(enabled = !locked) {
+                                            val qs = QUESTIONS.shuffled(Random(n * 7919L)).take(15)
+                                            start(Session("Test $n", Mode.PRACTICE, makeItems(qs), "test", testNumber = n))
+                                        },
+                                    contentAlignment = Alignment.TopCenter
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(78.dp, 70.dp).clip(CircleShape)
+                                            .background(if (locked) muted.copy(alpha = 0.45f) else green),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        when {
+                                            locked -> AppIcon("lock", Color.White.copy(alpha = 0.8f), Modifier.size(30.dp))
+                                            score != null -> AppIcon("star", Color.White, Modifier.size(38.dp))
+                                            else -> Text("$n", color = Color.White, fontSize = 28.sp,
+                                                fontWeight = FontWeight.ExtraBold, style = Tnum)
+                                        }
+                                    }
+                                }
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    when { score != null -> "Test $n • $score%"; current -> "Test $n • Start"; else -> "Test $n" },
+                                    color = if (locked) muted else text, fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold, style = Tnum
+                                )
+                            }
+                            if (current) Spacer(Modifier.width(78.dp))
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+            }
+            if (unit < 3) {
+                item(key = "chest$unit") {
+                    val unitDone = (first..last).all { store.testScores.containsKey(it) }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Box(
+                                modifier = Modifier.size(72.dp).clip(RoundedCornerShape(18.dp))
+                                    .background(if (unitDone) Gold else muted.copy(alpha = 0.3f))
+                                    .clickable(enabled = unitDone) {
+                                        start(Session("Random Test", Mode.PRACTICE,
+                                            makeItems(QUESTIONS.shuffled().take(15)), "random"))
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AppIcon(if (unitDone) "star" else "lock",
+                                    if (unitDone) Navy else Color.White.copy(alpha = 0.8f),
+                                    Modifier.size(34.dp))
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(if (unitDone) "Bonus chest — tap to play" else "Finish ${units[unit].first} to open",
+                                color = muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Spacer(Modifier.height(22.dp))
+                }
             }
         }
         item {
-            SpecialTile("dice", "Random", card, text) {
-                start(Session("Random Test", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(15)), "random"))
-            }
-        }
-        item {
-            SpecialTile("timer", "Timer Exam", card, text) {
-                start(Session("Exam Simulator", Mode.EXAM, makeItems(QUESTIONS.shuffled().take(36)), "exam"))
-            }
-        }
-        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
             Column {
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        SpecialTile("dice", "Random", card, text) {
+                            start(Session("Random Test", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(15)), "random"))
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f)) {
+                        SpecialTile("timer", "Timer Exam", card, text) {
+                            start(Session("Exam Simulator", Mode.EXAM, makeItems(QUESTIONS.shuffled().take(36)), "exam"))
+                        }
+                    }
+                }
                 Spacer(Modifier.height(16.dp))
-                Text("More ways to practice", color = text, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
-                ModeCard("calendar", "Daily Challenge", "10 questions picked for today — same set all day", Gold, card, text, muted) {
-                    val seed = LocalDate.now().toEpochDay()
-                    val qs = QUESTIONS.shuffled(Random(seed)).take(10)
-                    start(Session("Daily Challenge", Mode.PRACTICE, makeItems(qs), "daily"))
-                }
-                ModeCard("brain", "Adaptive Practice", "Targets your mistakes and unseen questions first", Teal, card, text, muted) {
-                    start(Session("Adaptive Practice", Mode.PRACTICE, makeItems(adaptiveQuestions(store, 12)), "adaptive"))
-                }
-                ModeCard("stop", "Sign Lab", "Recognize real road signs drawn on screen", Navy2, card, text, muted) {
-                    start(Session("Sign Lab", Mode.PRACTICE, makeItems(signQuestions().shuffled()), "signs"))
-                }
-                ModeCard("wrench", "Mistake Garage",
-                    if (store.mistakes.isEmpty()) "All clear — no mistakes waiting. Missed questions land here for repair"
-                    else "${store.mistakes.size} questions waiting for repair — answer right twice to clear each",
-                    Gold, card, text, muted) {
-                    val qs = QUESTIONS.filter { store.mistakes.contains(it.id) }.shuffled()
-                    if (qs.isNotEmpty()) start(Session("Mistake Garage", Mode.PRACTICE, makeItems(qs.take(15)), "mistakes"))
-                }
-                ModeCard("bookmark", "Bookmarks",
-                    if (store.bookmarks.isEmpty()) "Nothing saved yet — tap the bookmark on any question to save it here"
-                    else "${store.bookmarks.size} saved questions",
-                    Gold, card, text, muted) {
-                    val qs = (QUESTIONS + signQuestions()).filter { store.bookmarks.contains(it.id) }.shuffled()
-                    if (qs.isNotEmpty()) start(Session("Bookmarks", Mode.PRACTICE, makeItems(qs.take(15)), "bookmarks"))
-                }
-                Spacer(Modifier.height(12.dp))
                 Text(
-                    "Finish a test to unlock the next one. Built from the California Driver's Handbook DL 600 (Rev. 6/2025) — always confirm rules in the current handbook.",
+                    "Finish a test to unlock the next one. Daily Challenge, Adaptive Practice, Sign Lab, Mistakes and Favorites are in the side menu. Built from the California Driver's Handbook DL 600 (Rev. 6/2025).",
                     color = muted, fontSize = 12.sp, lineHeight = 17.sp
                 )
             }
@@ -606,7 +675,7 @@ fun SpecialTile(icon: String, label: String, card: Color, text: Color, onClick: 
             .clickable { onClick() }.padding(vertical = 14.dp, horizontal = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        AppIcon(icon, Navy, Modifier.size(46.dp))
+        AppIcon(icon, text, Modifier.size(46.dp))
         Spacer(Modifier.height(6.dp))
         Text(label, color = text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -621,7 +690,7 @@ fun StatMini(emoji: String, value: String, label: String, card: Color, text: Col
             .background(card, RoundedCornerShape(16.dp)).padding(vertical = 14.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        AppIcon(emoji, Navy, Modifier.size(26.dp))
+        AppIcon(emoji, text, Modifier.size(26.dp))
         Spacer(Modifier.height(4.dp))
         Text(value, color = text, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp, style = Tnum, maxLines = 1)
         Text(label, color = muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -640,7 +709,7 @@ fun ModeCard(emoji: String, title: String, subtitle: String, accent: Color, card
                 modifier = Modifier.size(48.dp).clip(RoundedCornerShape(14.dp))
                     .background(Gold.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.Center
-            ) { AppIcon(emoji, Navy, Modifier.size(28.dp)) }
+            ) { AppIcon(emoji, text, Modifier.size(28.dp)) }
             Spacer(Modifier.width(16.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(title, color = text, fontWeight = FontWeight.Bold, fontSize = 17.sp,
@@ -652,68 +721,6 @@ fun ModeCard(emoji: String, title: String, subtitle: String, accent: Color, card
             Text("›", color = muted, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-    }
-}
-
-// ---------- Practice tab ----------
-@Composable
-fun PracticeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Text("Practice by category", color = text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
-            Text("${QUESTIONS.size} handbook questions • tap a category for a 12-question run", color = muted, fontSize = 14.sp)
-            Spacer(Modifier.height(6.dp))
-        }
-        item {
-            ModeCard("speed", "Numbers Drill", "Distances, speeds, fines and deadlines only", Teal, card, text, muted) {
-                val qs = QUESTIONS.filter { q -> q.text.any { it.isDigit() } || q.options.any { o -> o.any { it.isDigit() } } }.shuffled().take(12)
-                start(Session("Numbers Drill", Mode.PRACTICE, makeItems(qs), "numbers"))
-            }
-        }
-        item {
-            ModeCard("crash", "Scenario Challenge", "Real-road situations — the hardest questions", Bad, card, text, muted) {
-                val qs = QUESTIONS.filter { it.difficulty == 3 }.shuffled().take(12)
-                start(Session("Scenario Challenge", Mode.PRACTICE, makeItems(qs), "scenario"))
-            }
-        }
-        item {
-            ModeCard("timer", "Speed Round", "20 quick questions, instant feedback", Gold, card, text, muted) {
-                start(Session("Speed Round", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(20)), "speed"))
-            }
-        }
-        items(CATEGORIES) { cat ->
-            val (seen, correct) = store.categoryMastery(cat.name)
-            val mastery = if (seen == 0) 0 else correct * 100 / seen
-            val count = QUESTIONS.count { it.category == cat.name }
-            Column(
-                modifier = Modifier.fillMaxWidth()
-                    .clickable {
-                        val qs = QUESTIONS.filter { it.category == cat.name }.shuffled().take(12)
-                        start(Session(cat.name, Mode.PRACTICE, makeItems(qs), "category"))
-                    }.padding(vertical = 14.dp)
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AppIcon(cat.icon, Navy, Modifier.size(30.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(cat.name, color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text(cat.tagline, color = muted, fontSize = 13.sp)
-                    }
-                    Text("$count Q", color = muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, style = Tnum)
-                }
-                Spacer(Modifier.height(10.dp))
-                LinearProgressIndicator(
-                    progress = { mastery / 100f },
-                    modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(5.dp)),
-                    color = Gold,
-                    trackColor = muted.copy(alpha = 0.2f)
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(if (seen == 0) "Not started yet" else "Mastery $mastery%  •  $correct/$seen correct", color = muted, fontSize = 12.sp, style = Tnum)
-                Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-            }
-        }
     }
 }
 
@@ -736,6 +743,17 @@ fun QuizScreen(
     var hidden by remember { mutableStateOf<Set<Int>>(emptySet()) }
     var hintShown by remember { mutableStateOf(false) }
     var bookmarkTick by remember { mutableIntStateOf(0) }
+    val celebrate = remember { Animatable(0f) }
+    val shake = remember { Animatable(0f) }
+    LaunchedEffect(revealed, index) {
+        if (revealed && chosen == item.correctIndex) {
+            celebrate.snapTo(0f)
+            celebrate.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessLow))
+        } else if (revealed) {
+            shake.snapTo(0f)
+            shake.animateTo(1f, tween(320))
+        }
+    }
     val answers = remember { mutableStateListOf<AnswerRecord>() }
     val examChoices = remember { mutableStateListOf<Int>().apply { repeat(items.size) { add(-1) } } }
     var secondsLeft by remember { mutableIntStateOf(40 * 60) }
@@ -870,7 +888,12 @@ fun QuizScreen(
                         else -> MaterialTheme.colorScheme.outline
                     }
                     Row(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(bg)
+                        modifier = Modifier.fillMaxWidth()
+                            .graphicsLayer {
+                                translationX = if (revealed && isChosen && !isCorrect)
+                                    kotlin.math.sin(shake.value * 18.85f) * (1f - shake.value) * 14f else 0f
+                            }
+                            .clip(RoundedCornerShape(16.dp)).background(bg)
                             .border(if (isChosen || revealed) 2.dp else 1.dp, border, RoundedCornerShape(16.dp))
                             .clickable(enabled = !revealed) {
                                 if (isExam) examChoices[index] = i else chosen = i
@@ -913,13 +936,65 @@ fun QuizScreen(
 
             if (revealed) {
                 val ok = chosen == item.correctIndex
+                Box(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
                         .background(if (ok) Good.copy(alpha = 0.14f) else Bad.copy(alpha = 0.14f)).padding(16.dp)
                 ) {
-                    Text(if (ok) "Correct!" else "Not quite", color = text, fontWeight = FontWeight.ExtraBold, fontSize = 17.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Mascot(
+                            variant = 1, gray = false,
+                            modifier = Modifier.size(56.dp).graphicsLayer {
+                                val t = celebrate.value
+                                scaleX = if (ok) 0.6f + 0.4f * t else 1f
+                                scaleY = if (ok) 0.6f + 0.4f * t else 1f
+                                translationY = if (ok) -kotlin.math.sin(t * 3.14159f) * 26f else 0f
+                                rotationZ = if (ok) kotlin.math.sin(t * 6.28318f) * 6f else 0f
+                            }
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                if (ok) listOf("Correct!", "Nice driving!", "Exactly right!", "You got it!")[index % 4]
+                                else "Not quite",
+                                color = text, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp
+                            )
+                            if (ok) Text(
+                                "+${10 * q.difficulty + min(streak, 5) * 2 + if (sure) 5 else 0} XP",
+                                color = Good, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, style = Tnum,
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = celebrate.value
+                                    translationY = (1f - celebrate.value) * 18f
+                                }
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(q.explanation, color = text, fontSize = 15.sp, lineHeight = 23.sp)
+                }
+                if (ok) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val t = celebrate.value
+                        val colors = listOf(Color(0xFF58CC02), Color(0xFFFFC53D), Color(0xFF1CB0F6),
+                            Color(0xFFFF9600), Color(0xFFFF4B8D), Color(0xFFCE82FF))
+                        val rnd = Random(index * 31 + 7)
+                        repeat(46) { i ->
+                            val angle = rnd.nextFloat() * 6.28318f
+                            val speed = 0.25f + rnd.nextFloat() * 0.75f
+                            val cxp = size.width * 0.5f + kotlin.math.cos(angle) * speed * size.width * 0.55f * t
+                            val cyp = size.height * 0.35f + kotlin.math.sin(angle) * speed * size.height * 0.7f * t +
+                                t * t * size.height * 0.55f
+                            val alpha = (1f - t).coerceIn(0f, 1f)
+                            if (i % 3 == 0) {
+                                drawCircle(colors[i % colors.size].copy(alpha = alpha), 5f + (i % 4), Offset(cxp, cyp))
+                            } else {
+                                drawRect(colors[i % colors.size].copy(alpha = alpha),
+                                    Offset(cxp, cyp), Size(9f, 5f))
+                            }
+                        }
+                    }
+                }
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -1178,7 +1253,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             val mastery = if (seen == 0) 0 else correct * 100 / seen
             Column(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 Row {
-                    AppIcon(cat.icon, Navy, Modifier.size(22.dp)); Spacer(Modifier.width(10.dp)); Text(cat.name, color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    AppIcon(cat.icon, text, Modifier.size(22.dp)); Spacer(Modifier.width(10.dp)); Text(cat.name, color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     Text(if (seen == 0) "—" else "$mastery%", color = muted, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1214,7 +1289,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
                                     .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp)).padding(12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                AppIcon(if (unlocked) emoji else "lock", if (unlocked) Navy else muted, Modifier.size(28.dp))
+                                AppIcon(if (unlocked) emoji else "lock", if (unlocked) Gold else muted, Modifier.size(28.dp))
                                 Text(label, color = text, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
                             }
                         }
@@ -1263,7 +1338,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             }
         }
         item {
-            Text("Drive Prep DMV Quest v2.0.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            Text("Drive Prep DMV Quest v2.1.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
                 color = muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
