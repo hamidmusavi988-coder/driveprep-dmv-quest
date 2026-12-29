@@ -1,0 +1,28 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- road -->
+    <path android:fillColor="#12294D"
+        android:pathData="M30,96 L47,34 L61,34 L78,96 Z"/>
+    <!-- center dashes -->
+    <path android:fillColor="#FFC53D"
+        android:pathData="M52.6,88 L55.4,88 L54.9,78 L53.1,78 Z"/>
+    <path android:fillColor="#FFC53D"
+        android:pathData="M53,72 L55,72 L54.7,64 L53.3,64 Z"/>
+    <path android:fillColor="#FFC53D"
+        android:pathData="M53.4,58 L54.6,58 L54.4,52 L53.6,52 Z"/>
+    <!-- edge lines -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M33,96 L48.4,34 L50.4,34 L37,96 Z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M71,96 L57.6,34 L59.6,34 L75,96 Z"/>
+    <!-- sign post + diamond -->
+    <path android:fillColor="#8A94A6"
+        android:pathData="M80,52 L83,52 L83,96 L80,96 Z"/>
+    <path android:fillColor="#FFC53D"
+        android:pathData="M81.5,18 L96,34 L81.5,50 L67,34 Z"/>
+    <path android:fillColor="#0B1F3A"
+        android:pathData="M81.5,24 L90,34 L81.5,44 L73,34 Z"/>
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M79.8,28 L83.2,28 L82.6,37 L80.4,37 Z M79.9,39.5 L83.1,39.5 L83.1,42.5 L79.9,42.5 Z"/>
+</vector>
