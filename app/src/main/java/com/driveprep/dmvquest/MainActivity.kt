@@ -812,7 +812,7 @@ fun QuizScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Header
-        Column(modifier = Modifier.fillMaxWidth().background(Navy).padding(horizontal = 20.dp, vertical = 14.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().background(Navy).statusBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(modifier = Modifier.size(48.dp).clickable { onExit() }, contentAlignment = Alignment.Center) {
                     AppIcon("close", Color.White, Modifier.size(24.dp))
@@ -846,6 +846,21 @@ fun QuizScreen(
                 Spacer(Modifier.width(8.dp))
                 Text(q.section + " • Handbook DL 600", color = muted, fontSize = 12.sp)
                 Spacer(Modifier.weight(1f))
+                if (!isExam && !revealed) {
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(12.dp))
+                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                            .clickable { hintShown = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            AppIcon("star", Gold, Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Hint", color = muted, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(Modifier.width(4.dp))
+                }
                 val marked = store.bookmarks.contains(q.id)
                 Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) { AppIcon("bookmark", if (marked) Gold else muted, Modifier.size(24.dp)) }
                 Text("", fontSize = 1.sp,
@@ -856,20 +871,10 @@ fun QuizScreen(
                 if (bookmarkTick < -1) Text("")
             }
 
-            if (q.sign != null) {
-                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    SignDrawing(q.sign, Modifier.size(150.dp))
-                }
-            }
+            QuestionArt(q)
 
             Text(q.text, color = text, fontSize = 20.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp, letterSpacing = (-0.3).sp)
 
-            if (!isExam && !revealed) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ConfidenceChip("I'm sure", sure, card, text) { sure = true }
-                    ConfidenceChip("Guessing", !sure, card, text) { sure = false }
-                }
-            }
 
             item.options.forEachIndexed { i, option ->
                 if (!hidden.contains(i)) {
@@ -919,15 +924,7 @@ fun QuizScreen(
                 }
             }
 
-            if (!isExam && !revealed) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SmallAction("50:50  ($lifelines left)", lifelines > 0, card, text) {
-                        val wrong = item.options.indices.filter { it != item.correctIndex && !hidden.contains(it) }.shuffled()
-                        hidden = hidden + wrong.take(2)
-                        lifelines--
-                    }
-                    SmallAction("Hint", true, card, text) { hintShown = true }
-                }
+            if (!isExam && !revealed && hintShown) {
                 if (hintShown) {
                     Text("Hint: this rule lives in ${q.section} of the handbook. Think about what keeps everyone safest.",
                         color = muted, fontSize = 14.sp, lineHeight = 20.sp)
@@ -960,7 +957,7 @@ fun QuizScreen(
                                 color = text, fontWeight = FontWeight.ExtraBold, fontSize = 19.sp
                             )
                             if (ok) Text(
-                                "+${10 * q.difficulty + min(streak, 5) * 2 + if (sure) 5 else 0} XP",
+                                "+${10 * q.difficulty + min(streak, 5) * 2} XP",
                                 color = Good, fontWeight = FontWeight.ExtraBold, fontSize = 15.sp, style = Tnum,
                                 modifier = Modifier.graphicsLayer {
                                     alpha = celebrate.value
@@ -1030,7 +1027,7 @@ fun QuizScreen(
                         if (ok) {
                             streak++
                             if (streak > bestStreak) bestStreak = streak
-                            var gain = 10 * q.difficulty + min(streak, 5) * 2 + if (sure) 5 else 0
+                            var gain = 10 * q.difficulty + min(streak, 5) * 2
                             xpEarned += gain
                             store.xp += gain
                         } else streak = 0
@@ -1338,7 +1335,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             }
         }
         item {
-            Text("Drive Prep DMV Quest v2.1.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            Text("Drive Prep DMV Quest v2.2.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
                 color = muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
@@ -1693,6 +1690,231 @@ fun AppIcon(key: String, color: Color, modifier: Modifier = Modifier) {
                 path(pts)
             }
             else -> { circle(12f, 12f, 8f); circle(12f, 12f, 1.8f, fill = true) }
+        }
+    }
+}
+
+// ---------- Per-question scene picture ----------
+@Composable
+fun QuestionArt(q: Question) {
+    Box(
+        modifier = Modifier.fillMaxWidth().height(168.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+    ) {
+        Canvas(modifier = Modifier.matchParentSize()) {
+            val w = size.width; val h = size.height
+            val rnd = Random(q.id * 131L + 17)
+            val skies = listOf(
+                listOf(Color(0xFF8ED8FF), Color(0xFFD9F3FF)),
+                listOf(Color(0xFFFFC98A), Color(0xFFFFE9C9)),
+                listOf(Color(0xFF7FB2E5), Color(0xFFCFE6FF)),
+                listOf(Color(0xFFB8E6C8), Color(0xFFEAFBF0))
+            )
+            val sky = skies[q.id % skies.size]
+            drawRect(sky[1])
+            drawRect(sky[0], size = Size(w, h * 0.55f))
+            // sun + clouds
+            drawCircle(Color(0xFFFFD93D), h * 0.13f, Offset(w * 0.12f, h * 0.20f))
+            listOf(0.34f to 0.16f, 0.62f to 0.10f, 0.85f to 0.22f).forEach { (fx, fy) ->
+                val cxp = w * fx; val cyp = h * fy
+                drawCircle(Color.White.copy(alpha = 0.92f), h * 0.075f, Offset(cxp, cyp))
+                drawCircle(Color.White.copy(alpha = 0.92f), h * 0.10f, Offset(cxp + h * 0.09f, cyp + h * 0.02f))
+                drawCircle(Color.White.copy(alpha = 0.92f), h * 0.07f, Offset(cxp + h * 0.18f, cyp))
+            }
+            // hills
+            val hill = Path().apply {
+                moveTo(0f, h * 0.62f)
+                cubicTo(w * 0.25f, h * 0.38f, w * 0.40f, h * 0.58f, w * 0.58f, h * 0.52f)
+                cubicTo(w * 0.78f, h * 0.45f, w * 0.90f, h * 0.58f, w, h * 0.55f)
+                lineTo(w, h); lineTo(0f, h); close()
+            }
+            drawPath(hill, Color(0xFF7BC96F))
+            // road perspective
+            val road = Path().apply {
+                moveTo(w * 0.40f, h * 0.60f); lineTo(w * 0.60f, h * 0.60f)
+                lineTo(w * 0.92f, h); lineTo(w * 0.08f, h); close()
+            }
+            drawPath(road, Color(0xFF3A4452))
+            // center dashes shrinking to horizon
+            var t = 0f
+            while (t < 1f) {
+                val y1 = h * (0.62f + 0.36f * t)
+                val len = h * (0.02f + 0.07f * t)
+                val wid = 2f + 7f * t
+                drawRect(Color(0xFFFFC53D), Offset(w / 2f - wid / 2f, y1), Size(wid, len))
+                t += 0.16f
+            }
+            // trees
+            listOf(0.10f, 0.24f, 0.80f, 0.92f).forEachIndexed { i, fx ->
+                val baseY = h * (0.78f - (i % 2) * 0.08f)
+                drawRect(Color(0xFF7A4A21), Offset(w * fx - 3f, baseY - h * 0.10f), Size(6f, h * 0.12f))
+                drawCircle(Color(0xFF2E9E5B), h * 0.085f, Offset(w * fx, baseY - h * 0.16f))
+            }
+            // car (color/position vary per question)
+            val carColors = listOf(Color(0xFFD64545), Color(0xFF1CB0F6), Color(0xFFFF9600),
+                Color(0xFF58CC02), Color(0xFFCE82FF), Color.White)
+            val car = carColors[q.id % carColors.size]
+            val carW = w * 0.30f; val carH = h * 0.30f
+            val carX = w * (0.30f + (q.id % 3) * 0.05f)
+            val carY = h * 0.98f - carH
+            drawRoundRect(Color.Black.copy(alpha = 0.18f), Offset(carX, h * 0.965f),
+                Size(carW, h * 0.035f), androidx.compose.ui.geometry.CornerRadius(20f))
+            // body
+            drawRoundRect(car, Offset(carX, carY + carH * 0.38f), Size(carW, carH * 0.52f),
+                androidx.compose.ui.geometry.CornerRadius(carH * 0.22f))
+            // cabin
+            val cabin = Path().apply {
+                moveTo(carX + carW * 0.16f, carY + carH * 0.42f)
+                cubicTo(carX + carW * 0.26f, carY, carX + carW * 0.40f, carY - carH * 0.04f, carX + carW * 0.58f, carY)
+                cubicTo(carX + carW * 0.76f, carY + carH * 0.04f, carX + carW * 0.86f, carY + carH * 0.24f, carX + carW * 0.90f, carY + carH * 0.42f)
+                close()
+            }
+            drawPath(cabin, car)
+            drawRoundRect(Color(0xFFBDEBFF), Offset(carX + carW * 0.30f, carY + carH * 0.08f),
+                Size(carW * 0.42f, carH * 0.28f), androidx.compose.ui.geometry.CornerRadius(carH * 0.10f))
+            // wheels + lights
+            listOf(0.20f, 0.80f).forEach { fx ->
+                drawCircle(Color(0xFF22262E), carH * 0.17f, Offset(carX + carW * fx, carY + carH * 0.90f))
+                drawCircle(Color(0xFFC9D1DB), carH * 0.08f, Offset(carX + carW * fx, carY + carH * 0.90f))
+            }
+            drawCircle(Color(0xFFFFE58A), carH * 0.07f, Offset(carX + carW * 0.94f, carY + carH * 0.58f))
+            drawCircle(Color(0xFFFF5A5A), carH * 0.06f, Offset(carX + carW * 0.05f, carY + carH * 0.58f))
+
+            // category prop on the right
+            val px = w * 0.80f; val py = h * 0.42f; val ps = h * 0.30f
+            fun pole() = drawRect(Color(0xFF6B7686), Offset(px - 3f, py), Size(6f, h * 0.42f))
+            when (q.category) {
+                "Licensing & Permits" -> {
+                    drawRoundRect(Color.White, Offset(px - ps * 0.75f, py - ps * 0.55f),
+                        Size(ps * 1.5f, ps * 1.05f), androidx.compose.ui.geometry.CornerRadius(14f))
+                    drawCircle(Color(0xFF1CB0F6), ps * 0.26f, Offset(px - ps * 0.38f, py - ps * 0.12f))
+                    drawRect(Color(0xFFC9D1DB), Offset(px - ps * 0.02f, py - ps * 0.32f), Size(ps * 0.58f, ps * 0.13f))
+                    drawRect(Color(0xFFC9D1DB), Offset(px - ps * 0.02f, py - ps * 0.08f), Size(ps * 0.58f, ps * 0.13f))
+                    drawRect(Color(0xFF58CC02), Offset(px - ps * 0.60f, py + ps * 0.24f), Size(ps * 1.2f, ps * 0.14f))
+                }
+                "Right-of-Way" -> {
+                    pole()
+                    val tri = Path().apply {
+                        moveTo(px, py + ps * 0.55f); lineTo(px - ps * 0.62f, py - ps * 0.45f)
+                        lineTo(px + ps * 0.62f, py - ps * 0.45f); close()
+                    }
+                    drawPath(tri, Color.White)
+                    drawPath(tri, Color(0xFFC1272D), style = Stroke(width = ps * 0.16f))
+                }
+                "Lanes & Turns" -> {
+                    drawLine(Color.White, Offset(px, py + ps * 0.55f), Offset(px, py - ps * 0.25f),
+                        strokeWidth = ps * 0.16f, cap = StrokeCap.Round)
+                    val head = Path().apply {
+                        moveTo(px, py - ps * 0.62f); lineTo(px - ps * 0.34f, py - ps * 0.16f)
+                        lineTo(px + ps * 0.34f, py - ps * 0.16f); close()
+                    }
+                    drawPath(head, Color.White)
+                    drawArc(Color(0xFFFFC53D), -40f, 200f, false,
+                        topLeft = Offset(px - ps * 0.55f, py - ps * 0.1f), size = Size(ps * 1.1f, ps * 1.1f),
+                        style = Stroke(width = ps * 0.12f, cap = StrokeCap.Round))
+                }
+                "Speed & Parking" -> {
+                    pole()
+                    drawRect(Color.White, Offset(px - ps * 0.48f, py - ps * 0.75f), Size(ps * 0.96f, ps * 1.25f))
+                    drawRect(Color.Black, Offset(px - ps * 0.48f, py - ps * 0.75f), Size(ps * 0.96f, ps * 1.25f),
+                        style = Stroke(width = 4f))
+                    with(drawContext.canvas.nativeCanvas) {
+                        val paint = android.graphics.Paint().apply {
+                            color = android.graphics.Color.BLACK
+                            textAlign = android.graphics.Paint.Align.CENTER
+                            isAntiAlias = true
+                            typeface = android.graphics.Typeface.DEFAULT_BOLD
+                            textSize = ps * 0.30f
+                        }
+                        drawText("SPEED", px, py - ps * 0.38f, paint)
+                        drawText("LIMIT", px, py - ps * 0.08f, paint)
+                        paint.textSize = ps * 0.62f
+                        drawText("25", px, py + ps * 0.42f, paint)
+                    }
+                }
+                "Sharing the Road" -> {
+                    // truck
+                    drawRoundRect(Color(0xFF1CB0F6), Offset(px - ps * 0.85f, py - ps * 0.55f),
+                        Size(ps * 1.05f, ps * 0.95f), androidx.compose.ui.geometry.CornerRadius(8f))
+                    drawRoundRect(Color(0xFF0E7C7B), Offset(px + ps * 0.20f, py - ps * 0.18f),
+                        Size(ps * 0.55f, ps * 0.58f), androidx.compose.ui.geometry.CornerRadius(8f))
+                    drawRect(Color(0xFFBDEBFF), Offset(px + ps * 0.34f, py - ps * 0.08f), Size(ps * 0.30f, ps * 0.26f))
+                    listOf(-0.55f, 0.45f).forEach { fx ->
+                        drawCircle(Color(0xFF22262E), ps * 0.17f, Offset(px + ps * fx, py + ps * 0.45f))
+                        drawCircle(Color(0xFFC9D1DB), ps * 0.08f, Offset(px + ps * fx, py + ps * 0.45f))
+                    }
+                }
+                "Safe Driving" -> {
+                    // rain + shield
+                    repeat(9) { i ->
+                        val rx = px - ps * 0.7f + (i % 3) * ps * 0.55f
+                        val ry = py - ps * 0.75f + (i / 3) * ps * 0.42f
+                        drawLine(Color(0xFF1CB0F6), Offset(rx, ry), Offset(rx - ps * 0.12f, ry + ps * 0.30f),
+                            strokeWidth = 5f, cap = StrokeCap.Round)
+                    }
+                    val shield = Path().apply {
+                        moveTo(px, py + ps * 0.05f)
+                        lineTo(px + ps * 0.42f, py + ps * 0.22f)
+                        cubicTo(px + ps * 0.42f, py + ps * 0.62f, px + ps * 0.2f, py + ps * 0.85f, px, py + ps * 0.98f)
+                        cubicTo(px - ps * 0.2f, py + ps * 0.85f, px - ps * 0.42f, py + ps * 0.62f, px - ps * 0.42f, py + ps * 0.22f)
+                        close()
+                    }
+                    drawPath(shield, Color(0xFF58CC02))
+                }
+                "Alcohol & Drugs" -> {
+                    // bottle with ban circle
+                    drawRoundRect(Color(0xFF2E7D4F), Offset(px - ps * 0.26f, py - ps * 0.25f),
+                        Size(ps * 0.52f, ps * 1.05f), androidx.compose.ui.geometry.CornerRadius(12f))
+                    drawRect(Color(0xFF2E7D4F), Offset(px - ps * 0.11f, py - ps * 0.72f), Size(ps * 0.22f, ps * 0.5f))
+                    drawRect(Color.White, Offset(px - ps * 0.26f, py + ps * 0.12f), Size(ps * 0.52f, ps * 0.34f))
+                    drawCircle(Color(0xFFD64545), ps * 0.72f, Offset(px, py), style = Stroke(width = ps * 0.15f))
+                    drawLine(Color(0xFFD64545), Offset(px - ps * 0.5f, py - ps * 0.5f),
+                        Offset(px + ps * 0.5f, py + ps * 0.5f), strokeWidth = ps * 0.15f, cap = StrokeCap.Round)
+                }
+                "Insurance & Collisions" -> {
+                    val pts = (0 until 12).map {
+                        val a = Math.toRadians(it * 30.0)
+                        val r = if (it % 2 == 0) ps * 0.78f else ps * 0.40f
+                        Offset(px + r * kotlin.math.cos(a).toFloat(), py + r * kotlin.math.sin(a).toFloat())
+                    }
+                    val star = Path().apply {
+                        moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close()
+                    }
+                    drawPath(star, Color(0xFFFF9600))
+                    drawCircle(Color(0xFFFFC53D), ps * 0.30f, Offset(px, py))
+                }
+                "Registration & Seniors" -> {
+                    drawRoundRect(Color.White, Offset(px - ps * 0.52f, py - ps * 0.72f),
+                        Size(ps * 1.04f, ps * 1.44f), androidx.compose.ui.geometry.CornerRadius(12f))
+                    drawRect(Color(0xFF1CB0F6), Offset(px - ps * 0.52f, py - ps * 0.72f), Size(ps * 1.04f, ps * 0.30f))
+                    repeat(3) { i ->
+                        drawRect(Color(0xFFC9D1DB), Offset(px - ps * 0.36f, py - ps * 0.22f + i * ps * 0.30f),
+                            Size(ps * 0.72f, ps * 0.13f))
+                    }
+                    drawCircle(Color(0xFF58CC02), ps * 0.20f, Offset(px + ps * 0.30f, py + ps * 0.48f))
+                }
+                else -> {
+                    // generic warning diamond
+                    pole()
+                    val dia = Path().apply {
+                        moveTo(px, py - ps * 0.72f); lineTo(px + ps * 0.62f, py)
+                        lineTo(px, py + ps * 0.72f); lineTo(px - ps * 0.62f, py); close()
+                    }
+                    drawPath(dia, Color(0xFFFFC53D))
+                    drawPath(dia, Color.Black, style = Stroke(width = 4f))
+                    drawCircle(Color.Black, ps * 0.09f, Offset(px, py + ps * 0.34f))
+                    drawRect(Color.Black, Offset(px - ps * 0.055f, py - ps * 0.42f), Size(ps * 0.11f, ps * 0.52f))
+                }
+            }
+        }
+        if (q.sign != null) {
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 18.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                SignDrawing(q.sign, Modifier.size(104.dp))
+            }
         }
     }
 }
