@@ -279,12 +279,13 @@ fun App() {
                     ) {
                         Column(modifier = Modifier.fillMaxSize()) {
                             TopBar(
-                                title = if (tab == 0) "Tests" else "Progress",
+                                title = when (tab) { 0 -> "Tests"; 1 -> "Practice"; else -> "Progress" },
                                 card = card, text = text
                             ) { scope.launch { drawerState.open() } }
                             Box(modifier = Modifier.weight(1f)) {
                                 when (tab) {
                                     0 -> HomeScreen(store, card, text, muted) { s -> session = s }
+                                    1 -> PracticeScreen(store, card, text, muted) { s -> session = s }
                                     else -> StatsScreen(store, card, text, muted) { tick++ }
                                 }
                             }
@@ -302,7 +303,7 @@ fun App() {
 
 @Composable
 fun BottomBar(tab: Int, card: Color, text: Color, onTab: (Int) -> Unit) {
-    val items = listOf("home" to "Tests", "chart" to "Progress")
+    val items = listOf("home" to "Tests", "target" to "Practice", "chart" to "Progress")
     Column(modifier = Modifier.fillMaxWidth().background(card)) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Row(
@@ -460,7 +461,7 @@ fun AppDrawer(
         DrawerRow("timer", "Timer Exam (36 questions)", text) {
             start(Session("Exam Simulator", Mode.EXAM, makeItems(QUESTIONS.shuffled().take(36)), "exam"))
         }
-        DrawerRow("chart", "Progress", text) { goTab(1) }
+        DrawerRow("chart", "Progress", text) { goTab(2) }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline, modifier = Modifier.padding(vertical = 12.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
@@ -471,7 +472,7 @@ fun AppDrawer(
             Text("Dark mode", color = text, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             Switch(checked = store.dark, onCheckedChange = { store.dark = it; store.save(); refresh() })
         }
-        DrawerRow("shield", "Privacy — everything stays on this phone", text) { goTab(1) }
+        DrawerRow("shield", "Privacy — everything stays on this phone", text) { goTab(2) }
         DrawerRow("ban", "No ads", text) { goTab(0) }
         Spacer(Modifier.height(16.dp))
         Text(
@@ -721,6 +722,90 @@ fun ModeCard(emoji: String, title: String, subtitle: String, accent: Color, card
             Text("›", color = muted, fontSize = 24.sp, fontWeight = FontWeight.Bold)
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+    }
+}
+
+
+// ---------- Practice tab ----------
+@Composable
+fun PracticeScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        item {
+            Text("Practice by category", color = text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+            Text("${QUESTIONS.size} handbook questions • tap a category for a 12-question run",
+                color = muted, fontSize = 14.sp, lineHeight = 20.sp)
+            Spacer(Modifier.height(14.dp))
+        }
+        item {
+            ModeCard("calendar", "Daily Challenge", "10 questions picked for today — same set all day", Gold, card, text, muted) {
+                val qs = QUESTIONS.shuffled(Random(LocalDate.now().toEpochDay())).take(10)
+                start(Session("Daily Challenge", Mode.PRACTICE, makeItems(qs), "daily"))
+            }
+        }
+        item {
+            ModeCard("brain", "Adaptive Practice", "Targets your mistakes and unseen questions first", Gold, card, text, muted) {
+                start(Session("Adaptive Practice", Mode.PRACTICE, makeItems(adaptiveQuestions(store, 12)), "adaptive"))
+            }
+        }
+        item {
+            ModeCard("stop", "Sign Lab", "Recognize real road signs drawn on screen", Gold, card, text, muted) {
+                start(Session("Sign Lab", Mode.PRACTICE, makeItems(signQuestions().shuffled()), "signs"))
+            }
+        }
+        item {
+            ModeCard("id", "Numbers Drill", "Distances, speeds, fines and deadlines only", Gold, card, text, muted) {
+                val qs = QUESTIONS.filter { q -> q.options.any { it.any(Char::isDigit) } }.shuffled().take(12)
+                start(Session("Numbers Drill", Mode.PRACTICE, makeItems(qs), "numbers"))
+            }
+        }
+        item {
+            ModeCard("star", "Scenario Challenge", "Real-road situations — the hardest questions", Gold, card, text, muted) {
+                val qs = QUESTIONS.filter { it.difficulty == 3 }.shuffled().take(12)
+                start(Session("Scenario Challenge", Mode.PRACTICE, makeItems(qs), "scenario"))
+            }
+        }
+        item {
+            ModeCard("timer", "Speed Round", "20 quick questions, instant feedback", Gold, card, text, muted) {
+                start(Session("Speed Round", Mode.PRACTICE, makeItems(QUESTIONS.shuffled().take(20)), "speed"))
+            }
+        }
+        item { Spacer(Modifier.height(14.dp)) }
+        items(CATEGORIES) { cat ->
+            val count = QUESTIONS.count { it.category == cat.name }
+            val (seen, correct) = store.categoryMastery(cat.name)
+            val mastery = if (seen == 0) 0 else correct * 100 / seen
+            Column(
+                modifier = Modifier.fillMaxWidth().clickable {
+                    val qs = QUESTIONS.filter { it.category == cat.name }.shuffled().take(12)
+                    start(Session(cat.name, Mode.PRACTICE, makeItems(qs), "category"))
+                }.padding(vertical = 12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AppIcon(cat.icon, text, Modifier.size(30.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(cat.name, color = text, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text(cat.tagline, color = muted, fontSize = 13.sp, lineHeight = 18.sp)
+                    }
+                    Text("$count Q", color = muted, fontWeight = FontWeight.Bold, style = Tnum)
+                }
+                Spacer(Modifier.height(8.dp))
+                LinearProgressIndicator(
+                    progress = { mastery / 100f },
+                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(5.dp)),
+                    color = Gold, trackColor = muted.copy(alpha = 0.2f)
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(if (seen == 0) "Not started yet" else "$mastery% mastery • $seen answered",
+                    color = muted, fontSize = 12.sp)
+                Spacer(Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            }
+        }
     }
 }
 
@@ -1335,7 +1420,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             }
         }
         item {
-            Text("Drive Prep DMV Quest v2.2.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            Text("Drive Prep DMV Quest v2.3.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
                 color = muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
