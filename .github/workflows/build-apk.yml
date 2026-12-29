@@ -27,4 +27,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cp app/build/outputs/apk/release/app-release-unsigned.apk DrivePrepDMVQuest-unsigned.apk
-          gh release create "apk-${{ github.run_number }}" DrivePrepDMVQuest-unsigned.apk --title "Drive Prep DMV Quest build ${{ github.run_number }}" --notes "Unsigned build; final APK is signed locally with the permanent Drive Prep key."
+          gh release create "build-${{ github.run_number }}-${{ github.run_id }}" DrivePrepDMVQuest-unsigned.apk --title "Drive Prep DMV Quest build ${{ github.run_number }}" --notes "Unsigned build; final APK is signed locally with the permanent Drive Prep key."
