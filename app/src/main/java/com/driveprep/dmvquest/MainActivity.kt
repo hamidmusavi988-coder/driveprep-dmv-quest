@@ -743,6 +743,15 @@ fun ModeCard(emoji: String, title: String, subtitle: String, accent: Color, card
 
 
 
+
+// Repeat-free test assignment: 555 questions / 37 tests x 15, difficulty rising.
+fun testQuestions(n: Int): List<Question> {
+    val ordered = QUESTIONS.shuffled(Random(20261229L))
+        .sortedBy { it.difficulty }
+    return ordered.chunked(15).getOrElse(n - 1) { ordered.take(15) }
+        .shuffled(Random(n * 7919L))
+}
+
 // ---------- Tests tab: numbered grid like the reference app ----------
 @Composable
 fun TestsGridScreen(store: Store, card: Color, text: Color, muted: Color, start: (Session) -> Unit) {
@@ -775,8 +784,7 @@ fun TestsGridScreen(store: Store, card: Color, text: Color, muted: Color, start:
                         RoundedCornerShape(20.dp)
                     )
                     .clickable(enabled = !locked) {
-                        val qs = QUESTIONS.shuffled(Random(n * 7919L)).take(15)
-                        start(Session("Test $n", Mode.PRACTICE, makeItems(qs), "test", testNumber = n))
+                        start(Session("Test $n", Mode.PRACTICE, makeItems(testQuestions(n)), "test", testNumber = n))
                     }
                     .padding(vertical = 12.dp, horizontal = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -1526,7 +1534,7 @@ fun StatsScreen(store: Store, card: Color, text: Color, muted: Color, refresh: (
             }
         }
         item {
-            Text("Drive Prep DMV Quest v2.4.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
+            Text("Drive Prep DMV Quest v2.5.0 • Questions written from the California Driver's Handbook DL 600 (Rev. 6/2025). Not affiliated with the DMV.",
                 color = muted, fontSize = 12.sp, lineHeight = 17.sp)
         }
     }
